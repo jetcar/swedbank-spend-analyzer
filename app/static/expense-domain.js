@@ -58,7 +58,7 @@ export function categoryBudgetState(category) {
   };
 }
 
-export const categoryIcons = ['🍽️', '🚗', '🏠', '📱', '🧾', '🛒', '☕', '🍔', '🥦', '🚌', '⛽', '✈️', '🏥', '💊', '🎓', '💡', '🔧', '🧹', '🎁', '🎮', '🎬', '🎵', '🐾', '👕', '💻', '📚', '💰', '🏦', '🌿', '🏋️'];
+export const categoryIcons = ['🍽️', '🚗', '🏠', '📱', '🧾', '🛒', '☕', '🍔', '🥦', '🚌', '⛽', '✈️', '🏥', '💊', '✚', '🎓', '💡', '🔧', '🧱', '🧹', '🎁', '🎮', '🎬', '🎵', '🐾', '👕', '💻', '📚', '💰', '🏦', '🌿', '🏋️'];
 
 export function buildCategoryTabs(categories, selectedCategory) {
   return [

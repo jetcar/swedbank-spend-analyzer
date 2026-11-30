@@ -11,7 +11,7 @@ const periodOptions = period => [
 export function createCategoriesView({ state, fetchJson, reload }) {
   function openIconPicker(input) {
     const picker = document.querySelector('#icon-picker');
-    picker.innerHTML = categoryIcons.map(icon => `<button type="button" data-picker-icon="${icon}">${icon}</button>`).join('');
+    picker.innerHTML = categoryIcons.map(icon => `<button type="button" class="${icon === '✚' ? 'medical-cross' : ''}" data-picker-icon="${icon}">${icon}</button>`).join('');
     const rect = input.getBoundingClientRect();
     picker.style.left = `${Math.max(8, Math.min(rect.left, window.innerWidth - 280))}px`;
     picker.style.top = `${Math.min(rect.bottom + 6, window.innerHeight - 260)}px`;
@@ -26,7 +26,7 @@ export function createCategoriesView({ state, fetchJson, reload }) {
   function renderCategoryManager() {
     document.querySelector('#category-manager').innerHTML = state.categories.length ? state.categories.map(category => `
       <div class="expense" data-manager-category="${escapeHtml(category.id)}">
-        <input class="category-icon-input" value="${escapeHtml(category.icon)}" maxlength="4" readonly title="${tr('Выбрать иконку')}" data-category-icon="${escapeHtml(category.id)}">
+        <input class="category-icon-input${category.icon === '✚' ? ' medical-cross' : ''}" value="${escapeHtml(category.icon)}" maxlength="4" readonly title="${tr('Выбрать иконку')}" data-category-icon="${escapeHtml(category.id)}">
         <div class="expense-main"><input class="category-name-input" value="${escapeHtml(category.name)}" maxlength="100" required aria-label="${tr('Название категории')}: ${escapeHtml(category.name)}" title="${tr('Enter — сохранить, Escape — отменить')}" data-category-name="${escapeHtml(category.id)}"><div class="expense-meta">${category.enabled ? tr('Включена') : tr('Выключена')}</div></div>
         <div class="category-metrics">
           <div class="category-metric"><span>${category.budget_period === 'month'
