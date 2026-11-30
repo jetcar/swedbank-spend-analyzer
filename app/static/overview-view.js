@@ -15,8 +15,8 @@ const chartPalettes = {
   income: ['#397f5d', '#4f9473', '#67aa8a', '#2f746d', '#568d48', '#76a45b'],
   expense: ['#bd4f38', '#d16b42', '#a94c63', '#d4893f', '#965d8c', '#b86d58'],
 };
-function categoryColor(key, direction) {
-  if (key === 'uncategorized') return '#8a918c';
+export function categoryColor(key, direction) {
+  if (key === 'uncategorized') return direction === 'income' ? chartPalettes.income[0] : '#8a918c';
   const hash = [...String(key)].reduce((value, character) => ((value * 31) + character.charCodeAt(0)) >>> 0, 0);
   const palette = chartPalettes[direction];
   return palette[hash % palette.length];

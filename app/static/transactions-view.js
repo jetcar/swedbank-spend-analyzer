@@ -8,6 +8,11 @@ import { $, empty, maskAccount, renderTransactionDate, runAction, transactionTit
 export function createTransactionsView({ state, fetchJson, reload, openSplit }) {
   let byDay = false, visibleLimit = 100;
 
+  function selectedCategory() {
+    const id = Number($('#category-filter').value);
+    return Number.isInteger(id) && id > 0 ? state.categories.find(category => category.id === id) : null;
+  }
+
   function categoryFor(transaction) { return state.categories.find(category => category.id === transaction.category_id); }
 
   function categoryLabel(transaction) {
@@ -15,14 +20,18 @@ export function createTransactionsView({ state, fetchJson, reload, openSplit }) 
     return categoryFor(transaction)?.name || tr('Без категории');
   }
 
-  function transactionRow(transaction) {
+  function transactionRow(transaction, category = null) {
     const credit = transaction.direction === 'CRDT';
     const description = transactionDescription(transaction);
-    return `<button class="transaction-row" data-transaction="${escapeHtml(transaction.id)}"><span class="transaction-icon">${escapeHtml(categoryFor(transaction)?.icon || (credit ? '↙' : '↗'))}</span><span class="transaction-main"><span class="transaction-title">${escapeHtml(transactionTitle(transaction))}</span><span class="transaction-meta">${description ? `${escapeHtml(description)} · ` : ''}${renderTransactionDate(transaction)} · ${escapeHtml(categoryLabel(transaction))}${transaction.excluded_from_statistics ? ` · <span class="statistics-excluded">${tr('Не учитывается в статистике')}</span>` : ''}</span></span><span class="transaction-amount ${credit ? 'credit' : 'debit'}">${credit ? '+' : '−'}${escapeHtml(money(transaction.amount_exact ?? transaction.amount, transaction.currency || 'XXX'))}</span></button>`;
+    const keywords = category?.auto_keywords || [];
+    return `<button class="transaction-row" data-transaction="${escapeHtml(transaction.id)}"><span class="transaction-icon">${escapeHtml(categoryFor(transaction)?.icon || (credit ? '↙' : '↗'))}</span><span class="transaction-main"><span class="transaction-title">${highlightKeywords(transactionTitle(transaction), keywords)}</span><span class="transaction-meta">${description ? `${highlightKeywords(description, keywords)} · ` : ''}${renderTransactionDate(transaction)} · ${escapeHtml(categoryLabel(transaction))}${transaction.excluded_from_statistics ? ` · <span class="statistics-excluded">${tr('Не учитывается в статистике')}</span>` : ''}</span></span><span class="transaction-amount ${credit ? 'credit' : 'debit'}">${credit ? '+' : '−'}${escapeHtml(money(transaction.amount_exact ?? transaction.amount, transaction.currency || 'XXX'))}</span></button>`;
   }
 
   function bindTransactionRows(root) {
-    root.querySelectorAll('[data-transaction]').forEach(button => button.onclick = () => openTransaction(Number(button.dataset.transaction)));
+    root.querySelectorAll('[data-transaction]').forEach(button => button.onclick = () => {
+      if (globalThis.getSelection?.()?.toString().trim()) return;
+      openTransaction(Number(button.dataset.transaction));
+    });
   }
 
   function renderFilters() {
@@ -41,7 +50,7 @@ export function createTransactionsView({ state, fetchJson, reload, openSplit }) 
       const day = row.date?.slice(0,10) || '';
       const heading = byDay && day !== lastDay ? `<h3 class="day-heading">${escapeHtml(day ? date(day) : tr('Дата недоступна'))}</h3>` : '';
       lastDay = day;
-      return heading + transactionRow(row);
+      return heading + transactionRow(row, selectedCategory());
     }).join('') || empty(tr('Нет операций за этот месяц'));
     $('#load-more').hidden = rows.length <= visibleLimit;
     bindTransactionRows($('#transactions'));
@@ -77,7 +86,9 @@ export function createTransactionsView({ state, fetchJson, reload, openSplit }) 
 
   function bind() {
     bindDialogDismiss($('#transaction-dialog'));
-    for (const id of ['transaction-search', 'account-filter', 'category-filter', 'direction-filter']) $(`#${id}`).addEventListener('input', () => { visibleLimit = 100; renderTransactions(); });
+    for (const id of ['transaction-search', 'account-filter', 'category-filter', 'direction-filter']) $(`#${id}`).addEventListener('input', () => { visibleLimit = 100; hideTriggerSuggestion(); renderTransactions(); });
+    $('#transactions').addEventListener('mouseup', showTriggerSuggestion);
+    document.addEventListener('mousedown', event => { if (!event.target.closest('#category-trigger-suggestion')) hideTriggerSuggestion(); });
     $('#load-more').onclick = () => { visibleLimit += 100; renderTransactions(); };
     for (const mode of ['transactions', 'days']) $(`#tab-${mode}`).onclick = () => {
       byDay = mode === 'days';
@@ -98,4 +109,58 @@ export function createTransactionsView({ state, fetchJson, reload, openSplit }) 
   }
 
   return { bind, render() { renderFilters(); renderTransactions(); }, resetLimit() { visibleLimit = 100; }, openCategory, renderRow: transactionRow, bindRows: bindTransactionRows };
+
+  function hideTriggerSuggestion() {
+    document.querySelector('#category-trigger-suggestion')?.remove();
+  }
+
+  function showTriggerSuggestion() {
+    hideTriggerSuggestion();
+    const category = selectedCategory();
+    const selection = globalThis.getSelection?.();
+    const keyword = selection?.toString().replace(/\s+/g, ' ').trim();
+    if (!category || !keyword || keyword.length > 100 || selection.rangeCount === 0) return;
+    const range = selection.getRangeAt(0);
+    const node = range.commonAncestorContainer.nodeType === Node.TEXT_NODE ? range.commonAncestorContainer.parentElement : range.commonAncestorContainer;
+    if (!node?.closest?.('#transactions [data-transaction]')) return;
+    const suggestion = document.createElement('button');
+    suggestion.type = 'button';
+    suggestion.id = 'category-trigger-suggestion';
+    suggestion.className = 'category-trigger-suggestion';
+    suggestion.textContent = tr('Добавить «{keyword}» как триггер', { keyword });
+    const bounds = range.getBoundingClientRect();
+    suggestion.style.left = `${Math.max(8, Math.min(bounds.left, window.innerWidth - 260))}px`;
+    suggestion.style.top = `${Math.max(8, Math.min(bounds.bottom + 8, window.innerHeight - 48))}px`;
+    document.body.append(suggestion);
+    suggestion.onclick = () => runAction(suggestion, async () => {
+      const keywords = category.auto_keywords || [];
+      if (!keywords.some(value => value.toLocaleLowerCase() === keyword.toLocaleLowerCase())) {
+        const updated = await fetchJson(`/api/categories/${category.id}`, { method:'PATCH', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ auto_keywords: [...keywords, keyword] }) });
+        Object.assign(category, updated);
+        await reload();
+      }
+      selection.removeAllRanges();
+      hideTriggerSuggestion();
+    });
+  }
+}
+
+export function highlightKeywords(text, keywords = []) {
+  const source = String(text);
+  const rules = [...new Set(keywords.map(keyword => keyword.trim()).filter(Boolean))]
+    .sort((left, right) => right.length - left.length);
+  if (!rules.length) return escapeHtml(source);
+  let cursor = 0, html = '';
+  while (cursor < source.length) {
+    let matchIndex = -1, matchLength = 0;
+    for (let index = cursor; index < source.length && matchIndex < 0; index += 1) {
+      const rule = rules.find(value => source.slice(index, index + value.length).localeCompare(value, undefined, { sensitivity: 'accent' }) === 0);
+      if (rule) { matchIndex = index; matchLength = rule.length; }
+    }
+    if (matchIndex < 0) return html + escapeHtml(source.slice(cursor));
+    html += escapeHtml(source.slice(cursor, matchIndex));
+    html += `<mark class="category-trigger-match">${escapeHtml(source.slice(matchIndex, matchIndex + matchLength))}</mark>`;
+    cursor = matchIndex + matchLength;
+  }
+  return html;
 }

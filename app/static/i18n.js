@@ -185,6 +185,7 @@ export const messages = {
   'Добавить правило': ['Add rule', 'Lisa reegel'],
   'Удалить правило': ['Delete rule', 'Kustuta reegel'],
   'Правил пока нет': ['No rules yet', 'Reegleid pole veel'],
+  'Добавить «{keyword}» как триггер': ['Add “{keyword}” as a trigger', 'Lisa „{keyword}” päästikuna'],
   'В этом месяце категорий нет': ['No categories for this month', 'Sellel kuul kategooriaid pole'],
   'Удалить категорию за этот месяц? Операции станут без категории.': ['Delete this month’s category? Its transactions will become uncategorized.', 'Kas kustutada selle kuu kategooria? Selle tehingud jäävad kategooriata.'],
   'Общий список': ['Uncategorized', 'Kategooriata'],
