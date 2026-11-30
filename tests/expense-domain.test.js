@@ -62,9 +62,10 @@ describe('frontend helpers', () => {
       status, remaining: money(remaining), percent });
   });
 
-  test('provides 30 unique category icons', () => {
-    expect(categoryIcons).toHaveLength(30);
-    expect(new Set(categoryIcons).size).toBe(30);
+  test('provides unique category icons including construction and pharmacy', () => {
+    expect(categoryIcons).toHaveLength(32);
+    expect(new Set(categoryIcons).size).toBe(32);
+    expect(categoryIcons).toEqual(expect.arrayContaining(['🧱', '✚']));
   });
 
   test.each([

@@ -10,7 +10,7 @@ export function categoryPickerHtml(categories, selectedId, { allowEmpty = false,
     const value = category.id == null ? '' : String(category.id);
     const selected = value === String(selectedId ?? '');
     const shortName = category.id == null ? '—' : categoryShortName(category.name);
-    return `<button type="button" class="category-choice${selected ? ' selected' : ''}" role="radio" aria-checked="${selected}" tabindex="${selected ? '0' : '-1'}" aria-label="${escapeHtml(category.name)}" title="${escapeHtml(category.name)}" data-category-choice="${escapeHtml(value)}"><span>${escapeHtml(category.icon)}</span><b>${escapeHtml(shortName)}</b></button>`;
+    return `<button type="button" class="category-choice${selected ? ' selected' : ''}" role="radio" aria-checked="${selected}" tabindex="${selected ? '0' : '-1'}" aria-label="${escapeHtml(category.name)}" title="${escapeHtml(category.name)}" data-category-choice="${escapeHtml(value)}"><span class="${category.icon === '✚' ? 'medical-cross' : ''}">${escapeHtml(category.icon)}</span><b>${escapeHtml(shortName)}</b></button>`;
   }).join('')}</div>`;
 }
 
