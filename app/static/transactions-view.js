@@ -146,10 +146,21 @@ export function createTransactionsView({ state, fetchJson, reload, openSplit }) 
 }
 
 export function highlightKeywords(text, keywords = []) {
-  const matches = [...new Set(keywords.map(keyword => keyword.trim()).filter(Boolean))]
-    .sort((left, right) => right.length - left.length)
-    .map(keyword => keyword.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
-  if (!matches.length) return escapeHtml(text);
-  const pattern = new RegExp(`(${matches.join('|')})`, 'giu');
-  return String(text).split(pattern).map((part, index) => index % 2 ? `<mark class="category-trigger-match">${escapeHtml(part)}</mark>` : escapeHtml(part)).join('');
+  const source = String(text);
+  const rules = [...new Set(keywords.map(keyword => keyword.trim()).filter(Boolean))]
+    .sort((left, right) => right.length - left.length);
+  if (!rules.length) return escapeHtml(source);
+  let cursor = 0, html = '';
+  while (cursor < source.length) {
+    let matchIndex = -1, matchLength = 0;
+    for (let index = cursor; index < source.length && matchIndex < 0; index += 1) {
+      const rule = rules.find(value => source.slice(index, index + value.length).localeCompare(value, undefined, { sensitivity: 'accent' }) === 0);
+      if (rule) { matchIndex = index; matchLength = rule.length; }
+    }
+    if (matchIndex < 0) return html + escapeHtml(source.slice(cursor));
+    html += escapeHtml(source.slice(cursor, matchIndex));
+    html += `<mark class="category-trigger-match">${escapeHtml(source.slice(matchIndex, matchIndex + matchLength))}</mark>`;
+    cursor = matchIndex + matchLength;
+  }
+  return html;
 }
