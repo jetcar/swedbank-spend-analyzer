@@ -54,7 +54,7 @@ document.querySelectorAll('[data-connect]').forEach(button => button.onclick = (
 }));
 $('#sync').onclick = event => runAction(event.currentTarget, async () => { setStatus(() => tr('Синхронизация…')); await fetchJson('/api/sync', { method: 'POST' }); await load(); setStatus(() => tr('Данные обновлены')); });
 $('#retry-load').onclick = event => runAction(event.currentTarget, load);
-$('#category-month').onchange = event => runAction(null, async () => { state.selectedMonth = event.target.value || state.selectedMonth; transactions.resetLimit(); await load(); });
+$('#category-month').onchange = event => runAction(null, async () => { state.selectedMonth = event.target.value || state.selectedMonth; await load(); });
 
 let stopLiveRefresh;
 function connectLiveRefresh() {

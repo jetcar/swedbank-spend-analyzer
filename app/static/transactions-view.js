@@ -1,12 +1,12 @@
 import { t as tr, formatMoney as money, formatDate as date, transactionCount } from './i18n.js';
 import { escapeHtml, transactionDateLabel } from './expense-domain.js';
-import { filterTransactions } from './finance-domain.js';
+import { currencyTotals, filterTransactions } from './finance-domain.js';
 import { icon } from './icons.js';
 import { bindCategoryPicker, categoryPickerHtml } from './category-picker.js';
 import { $, empty, maskAccount, renderTransactionDate, runAction, transactionTitle, transactionDescription, bindDialogDismiss } from './dashboard-ui.js';
 
 export function createTransactionsView({ state, fetchJson, reload, openSplit }) {
-  let byDay = false, visibleLimit = 100;
+  let byDay = false;
 
   function selectedCategory() {
     const id = Number($('#category-filter').value);
@@ -46,14 +46,17 @@ export function createTransactionsView({ state, fetchJson, reload, openSplit }) 
   function renderTransactions() {
     const rows = filterTransactions(state.transactions,{search:$('#transaction-search').value.trim(),account:$('#account-filter').value,category:$('#category-filter').value,direction:$('#direction-filter').value});
     $('#transaction-count').textContent = transactionCount(rows.length);
+    $('#transaction-total').innerHTML = currencyTotals(rows, row => {
+      const amount = String(row.amount_exact ?? row.amount ?? 0).replace(/^-/, '');
+      return row.direction === 'CRDT' ? amount : `-${amount}`;
+    }).map(total => `<span>${escapeHtml(money(total.amount, total.currency))}</span>`).join('') || '—';
     let lastDay;
-    $('#transactions').innerHTML = rows.slice(0,visibleLimit).map(row => {
+    $('#transactions').innerHTML = rows.map(row => {
       const day = row.date?.slice(0,10) || '';
       const heading = byDay && day !== lastDay ? `<h3 class="day-heading">${escapeHtml(day ? date(day) : tr('Дата недоступна'))}</h3>` : '';
       lastDay = day;
       return heading + transactionRow(row, selectedCategory());
     }).join('') || empty(tr('Нет операций за этот месяц'));
-    $('#load-more').hidden = rows.length <= visibleLimit;
     bindTransactionRows($('#transactions'));
   }
 
@@ -87,10 +90,9 @@ export function createTransactionsView({ state, fetchJson, reload, openSplit }) 
 
   function bind() {
     bindDialogDismiss($('#transaction-dialog'));
-    for (const id of ['transaction-search', 'account-filter', 'category-filter', 'direction-filter']) $(`#${id}`).addEventListener('input', () => { visibleLimit = 100; hideTriggerSuggestion(); renderTransactions(); });
+    for (const id of ['transaction-search', 'account-filter', 'category-filter', 'direction-filter']) $(`#${id}`).addEventListener('input', () => { hideTriggerSuggestion(); renderTransactions(); });
     $('#transactions').addEventListener('mouseup', showTriggerSuggestion);
     document.addEventListener('mousedown', event => { if (!event.target.closest('#category-trigger-suggestion')) hideTriggerSuggestion(); });
-    $('#load-more').onclick = () => { visibleLimit += 100; renderTransactions(); };
     for (const mode of ['transactions', 'days']) $(`#tab-${mode}`).onclick = () => {
       byDay = mode === 'days';
       for (const name of ['transactions', 'days']) { $(`#tab-${name}`).classList.toggle('active', mode === name); $(`#tab-${name}`).setAttribute('aria-pressed', String(mode === name)); }
@@ -104,12 +106,11 @@ export function createTransactionsView({ state, fetchJson, reload, openSplit }) 
     $('#direction-filter').value = '';
     const filter = $('#category-filter');
     filter.value = String(categoryId);
-    visibleLimit = 100;
     renderTransactions();
     location.hash = 'operations';
   }
 
-  return { bind, render() { renderFilters(); renderTransactions(); }, resetLimit() { visibleLimit = 100; }, openCategory, renderRow: transactionRow, bindRows: bindTransactionRows };
+  return { bind, render() { renderFilters(); renderTransactions(); }, openCategory, renderRow: transactionRow, bindRows: bindTransactionRows };
 
   function hideTriggerSuggestion() {
     document.querySelector('#category-trigger-suggestion')?.remove();

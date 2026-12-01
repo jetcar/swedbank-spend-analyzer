@@ -67,9 +67,10 @@
     </section>
     <section data-page="operations" hidden>
       <div class="card operations-card">
+        <div class="operation-total"><span class="muted" data-i18n="Всего">Всего</span><strong id="transaction-total" aria-live="polite">—</strong></div>
         <div class="operation-filters"><input id="transaction-search" type="search" data-i18n-placeholder="Поиск операций…" placeholder="Поиск операций…" data-i18n-aria-label="Поиск операций…" aria-label="Поиск операций…"><select id="account-filter" data-i18n-aria-label="Счета" aria-label="Счета"></select><select id="category-filter" data-i18n-aria-label="Категории" aria-label="Категории"></select><select id="direction-filter" data-i18n-aria-label="Направление" aria-label="Направление"><option value="" data-i18n="Все направления">Все направления</option><option value="DBIT" data-i18n="Расходы">Расходы</option><option value="CRDT" data-i18n="Доходы">Доходы</option></select></div>
         <div class="section-heading operation-count"><span id="transaction-count" class="muted"></span><div class="segmented"><button id="tab-transactions" class="active" aria-pressed="true" data-i18n="Список">Список</button><button id="tab-days" aria-pressed="false" data-i18n="По дням">По дням</button></div></div>
-        <div id="transactions"></div><button id="load-more" class="secondary full-width" hidden data-i18n="Показать ещё">Показать ещё</button>
+        <div id="transactions"></div>
       </div>
     </section>
     <section data-page="categories" hidden>
