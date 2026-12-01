@@ -340,6 +340,7 @@ try {
   failStatistics=false;
   await page.locator('#detail-statistics').uncheck();
   await page.waitForFunction(()=>document.querySelector('#spent').textContent==='—');
+  assert.equal(await page.locator('#transaction-total').innerText(),'—');
   assert.equal(await page.locator('#total-balance').innerText(),balanceBeforeExclusion);
   assert.equal(transactions[1].splits.length,2);
   assert.equal(await page.locator('.chart-expense').evaluateAll(bars=>bars.every(bar=>bar.getAttribute('height')==='0')),true);
@@ -358,6 +359,7 @@ try {
   assert.equal(await page.locator('#detail-statistics').isChecked(),false);
   await page.locator('#detail-statistics').check();
   await page.waitForFunction(()=>document.querySelector('#spent').textContent!=='—');
+  assert.match(await page.locator('#transaction-total').innerText(),/2[\s,.]?470/);
   await page.locator('[data-close-detail]').click();
   await page.locator('#transaction-search').fill('long bank');
   await page.locator('#tab-days').click();
