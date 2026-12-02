@@ -43,6 +43,7 @@ try {
   let lastSuccessAt = null, failSync = false;
   const planItems = [];
   let nextPlanItemId = 1, failPlanWrite = false, failPlanReload = false;
+  let holdPlanReload;
   const planSnapshot = selectedMonth => ({
     month: selectedMonth, is_current_month: selectedMonth === month,
     totals: [{currency:'EUR',balance:accounts[0].balance,expected_income:'500.00',expected_expense:'170.00',closing_balance:selectedMonth === month ? '10000000000000329.99' : null}],
@@ -56,6 +57,7 @@ try {
     if (path === '/api/events') {await route.fulfill({contentType:'text/event-stream',body:expireEvents?'event: expired\ndata: {}\n\n':': ready\n\n'});return;}
     if (path === '/api/accounts') result = accounts;
     else if (path === '/api/plan') {
+      if (holdPlanReload) await holdPlanReload();
       if (failPlanReload) {failPlanReload=false;await route.fulfill({status:500,json:{detail:'Plan refresh failed'}});return;}
       result = planSnapshot(url.searchParams.get('month'));
     }
@@ -204,12 +206,37 @@ try {
   await page.locator('[data-currency-form="2"] button[type=submit]').click();
   await page.waitForFunction(()=>document.querySelector('[data-currency-edit="2"]')?.parentElement.querySelector('strong')?.textContent==='USD');
   assert.equal(accounts[1].currency,'USD');
+  // A refresh already in flight must not replace the focused account editor.
+  let releaseReload, signalReloadStarted;
+  const reloadHeld = new Promise(resolve => { releaseReload = resolve; });
+  const reloadStarted = new Promise(resolve => { signalReloadStarted = resolve; });
+  holdPlanReload = async () => { signalReloadStarted(); await reloadHeld; };
+  accounts[0].name = 'Reloaded account';
+  await page.locator('#language').selectOption('ru');
+  await reloadStarted;
   await page.locator('[data-name-edit="1"]').click();
-  await page.locator('#account-name-1').fill('Main spending');
+  const nameInput = await page.locator('#account-name-1').elementHandle();
+  await page.locator('#account-name-1').fill('Main');
+  holdPlanReload = undefined;
+  releaseReload();
+  await page.waitForFunction(() => document.querySelector('#account-summary')?.textContent.includes('Reloaded account'));
+  assert.equal(await nameInput.evaluate(input => input.isConnected && document.activeElement === input), true,
+    'In-flight refresh must preserve the focused account editor');
+  await page.keyboard.type(' spending');
+  await page.locator('[data-currency-edit="2"]').click();
+  await page.locator('#account-currency-2').fill('EUR');
   await page.locator('[data-name-form="1"] button[type=submit]').click();
   await page.locator('[data-name-edit="1"]').waitFor();
   assert.equal(accounts[0].name,'Main spending');
   assert.match(await page.locator('[data-account-card="1"]').innerText(),/Main spending[\s\S]*1234/);
+  assert.equal(await page.locator('#account-currency-2').inputValue(), 'EUR');
+  await page.locator('[data-name-edit="1"]').click();
+  await page.locator('#account-name-1').fill('Unsaved draft');
+  await page.locator('#account-currency-2').fill('USD');
+  await page.locator('[data-currency-form="2"] button[type=submit]').click();
+  await page.locator('[data-currency-edit="2"]').waitFor();
+  assert.equal(await page.locator('#account-name-1').inputValue(), 'Unsaved draft');
+  await page.locator('[data-name-cancel="1"]').click();
   failMonitor=true;
   await page.locator('[data-account-id="1"]').click();
   await page.waitForFunction(()=>{const input=document.querySelector('[data-account-id="1"]');return input.checked&&!input.disabled;});

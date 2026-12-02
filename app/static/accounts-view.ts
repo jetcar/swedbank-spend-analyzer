@@ -79,6 +79,7 @@ export function createAccountsView({ state, fetchJson, reload, onBalanceChange }
         const account = state.accounts.find(item => item.id === id);
         if (account) account.name = result.name;
         accountNameDrafts.delete(id);
+        renderAccounts();
         await reload();
       }, event);
     });
@@ -102,7 +103,10 @@ export function createAccountsView({ state, fetchJson, reload, onBalanceChange }
           method: 'PATCH', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ currency } satisfies AccountCurrencySettings),
         });
+        const account = state.accounts.find(item => item.id === id);
+        if (account) account.currency = currency;
         accountCurrencyDrafts.delete(id);
+        renderAccounts();
         await reload();
       }, event);
     });
@@ -150,5 +154,11 @@ export function createAccountsView({ state, fetchJson, reload, onBalanceChange }
     });
   }
 
-  return { render: renderAccounts, isEditing: () => accountBalanceDrafts.size > 0 || accountCurrencyDrafts.size > 0 || accountNameDrafts.size > 0 };
+  const isEditing = () => accountBalanceDrafts.size > 0 || accountCurrencyDrafts.size > 0 || accountNameDrafts.size > 0;
+  return {
+    // A reload started before editing can finish while an input is focused.
+    // Keep that DOM intact; local save/cancel actions render the latest state.
+    render: () => { if (!isEditing()) renderAccounts(); },
+    isEditing,
+  };
 }

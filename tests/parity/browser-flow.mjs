@@ -42,7 +42,11 @@ try {
   await page.locator('[data-view="accounts"]').click();
   await page.locator(`[data-name-edit="${account}"]`).click();
   await page.locator(`#account-name-${account}`).fill('Daily account');
-  await write(`/api/accounts/${account}/name`, 'PATCH', () => page.locator(`[data-name-form="${account}"] button[type=submit]`).click());
+  const nameRequest = page.waitForRequest(request => new URL(request.url()).pathname === `/api/accounts/${account}/name` && request.method() === 'PATCH');
+  const renamed = await write(`/api/accounts/${account}/name`, 'PATCH', () => page.locator(`[data-name-form="${account}"] button[type=submit]`).click());
+  assert.deepEqual((await nameRequest).postDataJSON(), {name: 'Daily account'});
+  assert.equal(renamed.name, 'Daily account');
+  assert.equal((await json('/api/accounts')).find(row => row.id === account).name, 'Daily account');
   await page.locator('[data-view="categories"]').click();
   const form = page.locator('#category-form');
   await form.locator('[name=name]').fill('Work lunch');
