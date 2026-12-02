@@ -94,18 +94,8 @@ pub(crate) async fn splits(tx: &mut Db, ids: &[i32]) -> Result<Vec<SplitRow>> {
     .fetch_all(&mut **tx)
     .await?)
 }
-fn parse_date(value: Option<&str>) -> Option<DateTime<Utc>> {
-    value.and_then(|v| {
-        DateTime::parse_from_rfc3339(v)
-            .map(|d| d.with_timezone(&Utc))
-            .ok()
-            .or_else(|| {
-                NaiveDate::parse_from_str(v, "%Y-%m-%d")
-                    .ok()
-                    .and_then(|d| d.and_hms_opt(0, 0, 0))
-                    .map(|d| d.and_utc())
-            })
-    })
+fn parse_date(value: Option<&str>) -> Option<DateTime<chrono::FixedOffset>> {
+    value.and_then(crate::domain::parse_display_date)
 }
 pub(crate) fn counterparty(t: &TransactionRow) -> Option<String> {
     let party = match t.direction.as_deref() {
@@ -153,11 +143,12 @@ pub(crate) async fn dtos(
             let booking_date = if t.raw_has_booking_date {
                 parse_date(t.raw_data.booking_date.as_deref())
             } else {
-                t.booking_date
+                t.booking_date.map(|d| d.fixed_offset())
             };
             let transaction_date = parse_date(t.raw_data.transaction_date.as_deref());
             let value_date = t
                 .value_date
+                .map(|d| d.fixed_offset())
                 .or(parse_date(t.raw_data.value_date.as_deref()));
             let (date, date_kind) = if booking_date.is_some() {
                 (booking_date, Some(DateKind::Booking))

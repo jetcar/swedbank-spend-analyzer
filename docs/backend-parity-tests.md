@@ -75,9 +75,42 @@ different rejection status codes for disallowed logins and replayed login state.
 These are recorded failures, not approved contract changes. This test addition
 does not modify either application's behavior to resolve them.
 
-Local verification on 2026-12-02: Python passed all 26 tests; Rust passed 14 and
+Initial verification on 2026-12-02: Python passed all 26 tests; Rust passed 14 and
 failed 12 test methods (21 failed assertions including subtests, no errors or skips).
 The suite comprises 23 behavioral cases and three runner-isolation checks. All
 five banking-import cases pass on both implementations. Monetary formatting
 differences alone do not demonstrate incorrect arithmetic, and an early failed
 assertion means later assertions in that test have not yet been verified on Rust.
+
+## Resolving the baseline differences
+
+The Rust follow-up fixes the recorded differences without changing the shared
+Python test expectations:
+
+- Planning DTOs serialize monetary amounts with two decimal places. They retain
+  concrete `Decimal` fields and exact arithmetic; this is wire formatting only.
+- Display dates retain provider offsets in typed `DateTime<FixedOffset>` fields.
+  Stored dates, monthly eligibility and grouping remain UTC. Value dates retain
+  the legacy preference for the stored UTC value over raw provider input.
+- Planning payload validation returns JSON with HTTP 422; missing/ineligible
+  transaction links return 400, conflicts remain 409. Returned links are sorted.
+  Production and memory-demo planning share the same validators.
+- Disallowed signed login identities return 403; missing/consumed login state
+  returns 400. Signature, issuer, audience, nonce and token checks remain intact;
+  invalid bearer access tokens still return 401.
+
+Validation response **status and JSON content type** are tested; the Rust typed
+`ErrorDto { detail: String }` does not reproduce Pydantic's full error-list schema.
+This suite is not evidence that every API field and edge case is identical.
+
+The date conversion and serializer mechanisms follow the
+[Chrono DateTime documentation](https://docs.rs/chrono/0.4.45/chrono/struct.DateTime.html#method.fixed_offset)
+and [Serde field serialization documentation](https://serde.rs/field-attrs.html#serialize_with).
+Review additionally caught demo-only UTC boundary regressions, now guarded by
+focused Rust tests for filters, summary grouping, category assignment and splits.
+
+Final verification on 2026-12-02: **26/26 shared tests pass on Python and 26/26 on
+the rebuilt Rust server**, with no errors or skips. Rust's 46 tests pass including
+the PostgreSQL cases; clippy and rustfmt pass. Generated frontend bindings are
+unchanged; TypeScript checking and all 161 frontend tests pass. These are local
+results, not a production deployment or a claim of complete functional coverage.

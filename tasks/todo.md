@@ -98,3 +98,15 @@ Final verification: Python 26/26 passed; Rust 14/26 passed with 12 failing test
 methods (21 assertion failures, no errors/skips). Both safety review findings
 were fixed and independently rechecked. Workflow lint and diff checks passed.
 Rust failures are migration blockers, not expected-failure exceptions.
+
+## Rust parity corrections — 2026-12-02
+
+- [x] Correct planning money serialization, validation and linked-ID ordering.
+- [x] Preserve display offsets while keeping monthly calculations in UTC.
+- [x] Align login rejection statuses without weakening token validation.
+- [x] Share planning validation with demo and guard demo UTC date boundaries.
+- [x] Independent review; all three actionable findings resolved and rechecked.
+- [x] Rust: 46 tests including PostgreSQL, no skipped tests; clippy and fmt pass.
+- [x] Generated TypeScript bindings unchanged; typecheck and 161 frontend tests pass.
+- [x] Final rebuilt Rust binary passes the unchanged 26 Python parity tests.
+- [x] Confirm final Python baseline run and record final results: 26/26 passed.

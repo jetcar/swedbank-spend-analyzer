@@ -1,6 +1,68 @@
 use super::*;
 use crate::domain;
+use axum::{extract::rejection::JsonRejection, http::StatusCode};
 use std::collections::{BTreeMap, HashSet};
+
+pub(crate) fn invalid_input(message: &str) -> AppError {
+    AppError(StatusCode::UNPROCESSABLE_ENTITY, message.into())
+}
+
+fn json_error(error: JsonRejection) -> AppError {
+    let status = match &error {
+        JsonRejection::JsonDataError(_) | JsonRejection::JsonSyntaxError(_) => {
+            StatusCode::UNPROCESSABLE_ENTITY
+        }
+        _ => error.status(),
+    };
+    AppError(status, error.body_text())
+}
+
+fn plan_name(name: &str) -> Result<String> {
+    // Pydantic checks the original length before stripping surrounding whitespace.
+    if name.chars().count() > 100 || name.trim().is_empty() {
+        return Err(invalid_input("Name must contain 1 to 100 characters"));
+    }
+    Ok(name.trim().into())
+}
+
+fn plan_amount(amount: Decimal) -> Result<()> {
+    domain::validate_money(amount.normalize()).map_err(|e| invalid_input(&e))?;
+    if amount <= Decimal::ZERO {
+        return Err(invalid_input("Amount must be positive"));
+    }
+    Ok(())
+}
+
+pub(crate) fn validate_new(input: &NewPlanItem) -> Result<String> {
+    let name = plan_name(&input.name)?;
+    let month_bytes = input.month.as_bytes();
+    if month_bytes.len() != 7
+        || month_bytes[4] != b'-'
+        || !month_bytes[..4].iter().all(u8::is_ascii_digit)
+        || !month_bytes[5..].iter().all(u8::is_ascii_digit)
+    {
+        return Err(invalid_input("Month must use YYYY-MM format"));
+    }
+    plan_amount(input.amount)?;
+    domain::validate_currency(&input.currency).map_err(|e| invalid_input(&e))?;
+    domain::validate_transaction_ids(&input.transaction_ids).map_err(|e| invalid_input(&e))?;
+    month_bounds(&input.month)?;
+    Ok(name)
+}
+
+pub(crate) fn validate_patch(input: &PlanItemSettings) -> Result<Option<String>> {
+    let name = input.name.as_deref().map(plan_name).transpose()?;
+    if let Some(amount) = input.amount {
+        plan_amount(amount)?;
+    }
+    if let Some(currency) = &input.currency {
+        domain::validate_currency(currency).map_err(|e| invalid_input(&e))?;
+    }
+    if let Some(ids) = &input.transaction_ids {
+        domain::validate_transaction_ids(ids).map_err(|e| invalid_input(&e))?;
+    }
+    Ok(name)
+}
 #[derive(FromRow)]
 struct Item {
     id: i32,
@@ -22,7 +84,8 @@ fn direction_str(d: Direction) -> &'static str {
         Direction::Credit => "CRDT",
     }
 }
-fn item_dto(item: Item, transaction_ids: Vec<i32>, actual: Decimal) -> Result<PlanItemDto> {
+fn item_dto(item: Item, mut transaction_ids: Vec<i32>, actual: Decimal) -> Result<PlanItemDto> {
+    transaction_ids.sort_unstable();
     let status = categories::status(&item.payment_status)?;
     Ok(PlanItemDto {
         id: item.id,
@@ -226,11 +289,17 @@ pub(super) async fn list(
     }))
 }
 async fn save_links(tx: &mut Db, owner: &str, item: &Item, ids: &[i32]) -> Result<Decimal> {
-    domain::validate_transaction_ids(ids).map_err(|e| bad(&e))?;
+    domain::validate_transaction_ids(ids).map_err(|e| invalid_input(&e))?;
     let (start, end) = month_bounds(&item.month)?;
     let mut actual = Decimal::ZERO;
     for id in ids {
-        let t = transactions::lock(tx, owner, *id).await?;
+        let t = transactions::lock(tx, owner, *id).await.map_err(|error| {
+            if error.0 == StatusCode::NOT_FOUND {
+                bad("Transactions must match the month, direction and currency, and belong to tracked, non-excluded positive transactions")
+            } else {
+                error
+            }
+        })?;
         let eligible:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM accounts WHERE id=$1 AND monitored AND coalesce($2::text,currency)=$3)").bind(t.account_id).bind(&t.currency).bind(&item.currency).fetch_one(&mut **tx).await?;
         let date = t.booking_date.or(t.value_date);
         if !eligible
@@ -267,15 +336,10 @@ async fn save_links(tx: &mut Db, owner: &str, item: &Item, ids: &[i32]) -> Resul
 pub(super) async fn create(
     State(s): State<AppState>,
     Extension(Owner(owner)): Extension<Owner>,
-    Json(input): Json<NewPlanItem>,
+    input: std::result::Result<Json<NewPlanItem>, JsonRejection>,
 ) -> Result<Json<PlanItemDto>> {
-    let name = validate_name(&input.name)?;
-    month_bounds(&input.month)?;
-    validate_money(input.amount)?;
-    validate_currency(&input.currency)?;
-    if input.amount <= Decimal::ZERO {
-        return Err(bad("Amount must be positive"));
-    }
+    let Json(input) = input.map_err(json_error)?;
+    let name = validate_new(&input)?;
     let mut tx = db::begin(&s.pool, &owner).await?;
     let id:i32=sqlx::query_scalar("INSERT INTO plan_items(owner_id,name,month,direction,amount,currency,payment_status) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id").bind(&owner).bind(name).bind(&input.month).bind(direction_str(input.direction)).bind(input.amount).bind(&input.currency).bind(categories::status_str(input.payment_status)).fetch_one(&mut *tx).await?;
     let item = item(&mut tx, &owner, id).await?;
@@ -288,25 +352,23 @@ pub(super) async fn update(
     State(s): State<AppState>,
     Extension(Owner(owner)): Extension<Owner>,
     Path(id): Path<i32>,
-    Json(input): Json<PlanItemSettings>,
+    input: std::result::Result<Json<PlanItemSettings>, JsonRejection>,
 ) -> Result<Json<PlanItemDto>> {
+    let Json(input) = input.map_err(json_error)?;
+    // Validate the request before looking up the item, as the Python schema does.
+    let name = validate_patch(&input)?;
     let mut tx = db::begin(&s.pool, &owner).await?;
     let mut item = item(&mut tx, &owner, id).await?;
-    if let Some(name) = input.name {
-        item.name = validate_name(&name)?;
+    if let Some(name) = name {
+        item.name = name;
     }
     if let Some(d) = input.direction {
         item.direction = direction_str(d).into();
     }
     if let Some(amount) = input.amount {
-        validate_money(amount)?;
-        if amount <= Decimal::ZERO {
-            return Err(bad("Amount must be positive"));
-        }
         item.amount = amount;
     }
     if let Some(c) = input.currency {
-        validate_currency(&c)?;
         item.currency = c;
     }
     if let Some(p) = input.payment_status {
@@ -333,4 +395,47 @@ pub(super) async fn delete(
         .await?;
     tx.commit().await?;
     Ok(Json(Deleted { id, deleted: true }))
+}
+
+#[cfg(test)]
+mod validation_tests {
+    use super::*;
+
+    #[test]
+    fn names_validate_before_trimming() {
+        assert_eq!(plan_name("  Repair  ").unwrap(), "Repair");
+        for name in [" ".to_owned(), format!(" {} ", "x".repeat(99))] {
+            assert_eq!(
+                plan_name(&name).unwrap_err().0,
+                StatusCode::UNPROCESSABLE_ENTITY
+            );
+        }
+    }
+
+    #[test]
+    fn money_allows_insignificant_zeroes_but_rejects_fractional_cents() {
+        assert!(plan_amount("1.2300".parse().unwrap()).is_ok());
+        for amount in ["0", "-1", "0.001", "10000000000000000"] {
+            assert_eq!(
+                plan_amount(amount.parse().unwrap()).unwrap_err().0,
+                StatusCode::UNPROCESSABLE_ENTITY
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn malformed_and_invalid_json_use_typed_api_errors() {
+        use axum::{body::Body, extract::FromRequest, http::Request};
+
+        for body in ["{", r#"{"amount":null}"#, r#"{"month":"2098-07"}"#] {
+            let request = Request::builder()
+                .header("content-type", "application/json")
+                .body(Body::from(body))
+                .unwrap();
+            let error = Json::<PlanItemSettings>::from_request(request, &())
+                .await
+                .unwrap_err();
+            assert_eq!(json_error(error).0, StatusCode::UNPROCESSABLE_ENTITY);
+        }
+    }
 }

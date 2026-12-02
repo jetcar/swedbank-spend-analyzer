@@ -93,3 +93,12 @@ No production requests, application test backdoors, or backend-specific expected
 3. Run identical assertions on Python and Rust; report genuine incompatibilities, never hide
    them with backend-specific assertions. Preserve old implementation-specific tests.
 4. Add CI execution and instructions, independently review fixture safety and assertions.
+# Rust parity corrections — 2026-12-02
+
+Fix the concrete regressions exposed by the unchanged shared Python suite:
+monetary wire scale, offset-preserving display dates, planning validation/link
+ordering and login rejection statuses. Keep exact numeric types and authorization
+checks. Include the memory-demo paths that share these DTOs, with independent
+review and targeted boundary tests. Completion requires all 26 shared tests on
+both backends, Rust tests including PostgreSQL, clippy, generated-type checks and
+frontend tests; no production deployment is part of this task.

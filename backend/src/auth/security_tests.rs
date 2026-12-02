@@ -142,6 +142,80 @@ async fn validates_signature_issuer_resource_scope_expiry_and_allowlist() {
     assert!(verify(&state, &sign(&c), false).await.is_ok());
 }
 #[tokio::test]
+async fn signed_disallowed_identity_is_forbidden_but_bearer_remains_unauthorized() {
+    let state = state().await;
+    let mut c = claims();
+    c.email = "other@example.test".into();
+    assert_eq!(
+        verify(&state, &sign(&c), true).await.err().unwrap().0,
+        StatusCode::UNAUTHORIZED
+    );
+    c.aud = Audience::One(state.config.client_id.clone());
+    assert_eq!(
+        verify(&state, &sign(&c), false).await.err().unwrap().0,
+        StatusCode::FORBIDDEN
+    );
+    c.iss = "https://attacker.example".into();
+    assert_eq!(
+        verify(&state, &sign(&c), false).await.err().unwrap().0,
+        StatusCode::UNAUTHORIZED
+    );
+}
+
+#[tokio::test]
+async fn callback_rejects_missing_expired_and_consumed_state_without_exchange() {
+    let state = state().await;
+    for (id, expires) in [
+        ("expired", Instant::now() - Duration::from_secs(1)),
+        ("cancelled", Instant::now() + Duration::from_secs(600)),
+    ] {
+        state.auth.pending.lock().await.insert(
+            id.into(),
+            PendingLogin {
+                verifier: random_token(),
+                nonce: random_token(),
+                return_url: "/".into(),
+                remember: false,
+                expires,
+            },
+        );
+    }
+    let error = callback(
+        State(state.clone()),
+        Query(CallbackQuery {
+            code: None,
+            state: Some("cancelled".into()),
+            error: Some("access_denied".into()),
+        }),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(error.0, StatusCode::UNAUTHORIZED);
+    assert!(!state.auth.pending.lock().await.contains_key("cancelled"));
+    for id in [
+        None,
+        Some(""),
+        Some("unknown"),
+        Some("expired"),
+        Some("expired"),
+        Some("cancelled"),
+    ] {
+        let error = callback(
+            State(state.clone()),
+            Query(CallbackQuery {
+                code: Some("code-must-not-be-exchanged".into()),
+                state: id.map(str::to_owned),
+                error: None,
+            }),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(error.0, StatusCode::BAD_REQUEST);
+    }
+    assert!(!state.auth.pending.lock().await.contains_key("expired"));
+}
+
+#[tokio::test]
 async fn bearer_never_falls_back_to_cookie_and_duplicate_headers_are_rejected() {
     let state = state().await;
     let mut headers = HeaderMap::new();

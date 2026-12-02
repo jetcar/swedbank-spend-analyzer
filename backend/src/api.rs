@@ -11,7 +11,7 @@ use sqlx::{FromRow, Postgres, Transaction};
 pub(crate) type Db = Transaction<'static, Postgres>;
 pub(crate) type Result<T> = std::result::Result<T, AppError>;
 pub(crate) mod categories;
-mod planning;
+pub(crate) mod planning;
 mod reports;
 #[cfg(test)]
 mod tests;

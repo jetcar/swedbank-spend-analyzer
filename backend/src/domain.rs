@@ -1,6 +1,6 @@
 //! Pure financial rules; no I/O and no floating point arithmetic.
 use crate::contracts::*;
-use chrono::{DateTime, Datelike, NaiveDate, NaiveDateTime, Utc};
+use chrono::{DateTime, Datelike, FixedOffset, NaiveDate, NaiveDateTime, Utc};
 use rust_decimal::{Decimal, RoundingStrategy};
 use std::collections::BTreeSet;
 
@@ -162,19 +162,23 @@ pub fn validate_splits(total: Decimal, splits: &[SplitLine]) -> Result<(), Strin
 }
 
 pub fn parse_bank_date(value: &str) -> Option<DateTime<Utc>> {
+    parse_display_date(value).map(|value| value.with_timezone(&Utc))
+}
+// Display preserves the provider's offset; storage and planning still use UTC.
+// https://docs.rs/chrono/0.4.45/chrono/struct.DateTime.html#method.fixed_offset
+pub fn parse_display_date(value: &str) -> Option<DateTime<FixedOffset>> {
     DateTime::parse_from_rfc3339(value)
         .ok()
-        .map(|value| value.with_timezone(&Utc))
         .or_else(|| {
             NaiveDateTime::parse_from_str(value, "%Y-%m-%dT%H:%M:%S%.f")
                 .ok()
-                .map(|value| value.and_utc())
+                .map(|value| value.and_utc().fixed_offset())
         })
         .or_else(|| {
             NaiveDate::parse_from_str(value, "%Y-%m-%d")
                 .ok()
                 .and_then(|date| date.and_hms_opt(0, 0, 0))
-                .map(|date| date.and_utc())
+                .map(|date| date.and_utc().fixed_offset())
         })
 }
 pub fn bank_amount(transaction: &BankTransaction) -> Option<&BankAmount> {
@@ -463,6 +467,28 @@ mod tests {
         );
         assert!(month_bounds("2026-13").is_err());
         assert!(month_bounds("2026-1").is_err());
+    }
+    #[test]
+    fn display_dates_preserve_offset_while_stored_dates_use_utc() {
+        let value = "2098-06-01T00:30:00+02:00";
+        assert_eq!(parse_display_date(value).unwrap().to_rfc3339(), value);
+        assert_eq!(
+            parse_bank_date(value)
+                .unwrap()
+                .format("%Y-%m-%d")
+                .to_string(),
+            "2098-05-31"
+        );
+        for value in ["2098-06-01", "2098-06-01T00:30:00", "2098-06-01T00:30:00Z"] {
+            assert_eq!(
+                parse_display_date(value)
+                    .unwrap()
+                    .offset()
+                    .local_minus_utc(),
+                0
+            );
+        }
+        assert!(parse_display_date("not-a-date").is_none());
     }
     #[test]
     fn allowance_uses_current_day_past_and_future() {

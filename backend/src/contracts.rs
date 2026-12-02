@@ -1,8 +1,26 @@
 //! Explicit wire contracts. Decimal values cross JSON boundaries as strings.
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, FixedOffset, Utc};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
+
+// Match the Python planning wire contract without changing Decimal arithmetic.
+// https://serde.rs/field-attrs.html#serialize_with
+fn serialize_money<S: serde::Serializer>(
+    value: &Decimal,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    serializer.serialize_str(&format!("{value:.2}"))
+}
+fn serialize_optional_money<S: serde::Serializer>(
+    value: &Option<Decimal>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    match value {
+        Some(amount) => serializer.serialize_some(&format!("{amount:.2}")),
+        None => serializer.serialize_none(),
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, TS)]
 #[serde(rename_all = "lowercase")]
@@ -74,11 +92,11 @@ pub struct TransactionDto {
     pub category_id: Option<i32>,
     pub category_details: Option<CategoryRef>,
     pub splits: Vec<SplitDto>,
-    pub date: Option<DateTime<Utc>>,
+    pub date: Option<DateTime<FixedOffset>>,
     pub date_kind: Option<DateKind>,
-    pub booking_date: Option<DateTime<Utc>>,
-    pub transaction_date: Option<DateTime<Utc>>,
-    pub value_date: Option<DateTime<Utc>>,
+    pub booking_date: Option<DateTime<FixedOffset>>,
+    pub transaction_date: Option<DateTime<FixedOffset>>,
+    pub value_date: Option<DateTime<FixedOffset>>,
     pub planning_month: Option<String>,
     #[ts(type = "string | null")]
     pub amount: Option<Decimal>,
@@ -95,11 +113,11 @@ pub struct ExpenseDto {
     pub id: i32,
     pub account_id: i32,
     pub excluded_from_statistics: bool,
-    pub date: Option<DateTime<Utc>>,
+    pub date: Option<DateTime<FixedOffset>>,
     pub date_kind: Option<DateKind>,
-    pub booking_date: Option<DateTime<Utc>>,
-    pub transaction_date: Option<DateTime<Utc>>,
-    pub value_date: Option<DateTime<Utc>>,
+    pub booking_date: Option<DateTime<FixedOffset>>,
+    pub transaction_date: Option<DateTime<FixedOffset>>,
+    pub value_date: Option<DateTime<FixedOffset>>,
     #[ts(type = "string | null")]
     pub amount: Option<Decimal>,
     pub currency: Option<String>,
@@ -138,21 +156,27 @@ pub struct PlanCategoryDto {
     pub name: String,
     pub icon: String,
     #[ts(type = "string")]
+    #[serde(serialize_with = "serialize_money")]
     pub budget: Decimal,
     pub budget_period: BudgetPeriod,
     #[ts(type = "string")]
+    #[serde(serialize_with = "serialize_money")]
     pub monthly_budget: Decimal,
     #[ts(type = "string")]
+    #[serde(serialize_with = "serialize_money")]
     pub available_budget: Decimal,
     #[ts(type = "string")]
+    #[serde(serialize_with = "serialize_money")]
     pub forecast_budget: Decimal,
     pub currency: String,
     pub forecast_mode: ForecastMode,
     pub payment_status: PaymentStatus,
     pub enabled: bool,
     #[ts(type = "string")]
+    #[serde(serialize_with = "serialize_money")]
     pub actual: Decimal,
     #[ts(type = "string")]
+    #[serde(serialize_with = "serialize_money")]
     pub remaining: Decimal,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -162,25 +186,32 @@ pub struct PlanItemDto {
     pub month: String,
     pub direction: Direction,
     #[ts(type = "string")]
+    #[serde(serialize_with = "serialize_money")]
     pub amount: Decimal,
     pub currency: String,
     pub payment_status: PaymentStatus,
     pub transaction_ids: Vec<i32>,
     #[ts(type = "string")]
+    #[serde(serialize_with = "serialize_money")]
     pub actual: Decimal,
     #[ts(type = "string")]
+    #[serde(serialize_with = "serialize_money")]
     pub remaining: Decimal,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 pub struct PlanTotalsDto {
     pub currency: Option<String>,
     #[ts(type = "string")]
+    #[serde(serialize_with = "serialize_money")]
     pub balance: Decimal,
     #[ts(type = "string")]
+    #[serde(serialize_with = "serialize_money")]
     pub expected_income: Decimal,
     #[ts(type = "string")]
+    #[serde(serialize_with = "serialize_money")]
     pub expected_expense: Decimal,
     #[ts(type = "string | null")]
+    #[serde(serialize_with = "serialize_optional_money")]
     pub closing_balance: Option<Decimal>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
@@ -392,11 +423,11 @@ pub struct DailySummaryDto {
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 pub struct DailyTransactionDto {
     pub id: i32,
-    pub date: Option<DateTime<Utc>>,
+    pub date: Option<DateTime<FixedOffset>>,
     pub date_kind: Option<DateKind>,
-    pub booking_date: Option<DateTime<Utc>>,
-    pub transaction_date: Option<DateTime<Utc>>,
-    pub value_date: Option<DateTime<Utc>>,
+    pub booking_date: Option<DateTime<FixedOffset>>,
+    pub transaction_date: Option<DateTime<FixedOffset>>,
+    pub value_date: Option<DateTime<FixedOffset>>,
     pub counterparty_name: Option<String>,
     pub description: Option<String>,
     #[ts(type = "string")]

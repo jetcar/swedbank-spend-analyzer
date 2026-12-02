@@ -44,6 +44,94 @@ fn bank_account(transactions: Vec<BankTransaction>) -> DemoBankAccount {
 }
 
 #[tokio::test]
+async fn offset_display_dates_do_not_move_demo_planning_month() {
+    let owner = format!("demo:{}", uuid::Uuid::new_v4());
+    create(owner.clone()).await.unwrap();
+    let mut raw = bank_transaction("offset", BankStatus::Booked, "30.00");
+    raw.booking_date = Some("2098-08-01T00:30:00+03:00".into()).into();
+    import_bank_data(&owner, vec![bank_account(vec![raw])])
+        .await
+        .unwrap();
+    let mut tenant = STORE.lock().await.get(&owner).unwrap().clone();
+    let rows: Vec<TransactionDto> = decode(dispatch(
+        &mut tenant,
+        "GET",
+        "/api/transactions",
+        DemoQuery {
+            month: Some("2098-07".into()),
+            ..Default::default()
+        },
+        b"",
+    ))
+    .await;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].planning_month.as_deref(), Some("2098-07"));
+    assert_eq!(
+        rows[0].date.unwrap().to_rfc3339(),
+        "2098-08-01T00:30:00+03:00"
+    );
+    let summary: Vec<SummaryDto> = decode(dispatch(
+        &mut tenant,
+        "GET",
+        "/api/summary",
+        DemoQuery {
+            group_by: Some("month".into()),
+            ..Default::default()
+        },
+        b"",
+    ))
+    .await;
+    assert_eq!(summary[0].name, "2098-07");
+    let category: CategoryDto = decode(request(
+        &mut tenant,
+        "POST",
+        "/api/categories",
+        r#"{"name":"July","month":"2098-07","budget":"40.00"}"#,
+    ))
+    .await;
+    let _: AssignmentDto = decode(request(
+        &mut tenant,
+        "PATCH",
+        &format!("/api/expenses/{}/category", rows[0].id),
+        &format!(r#"{{"category_id":{}}}"#, category.id),
+    ))
+    .await;
+    let second: CategoryDto = decode(request(
+        &mut tenant,
+        "POST",
+        "/api/categories",
+        r#"{"name":"July split","month":"2098-07","budget":"40.00"}"#,
+    ))
+    .await;
+    let _: SplitAssignmentDto = decode(request(
+        &mut tenant,
+        "PUT",
+        &format!("/api/expenses/{}/splits", rows[0].id),
+        &format!(
+            r#"{{"splits":[{{"category_id":{},"amount":"10.00"}},{{"category_id":{},"amount":"20.00"}}]}}"#,
+            category.id, second.id
+        ),
+    ))
+    .await;
+}
+
+#[test]
+fn demo_value_dates_follow_stored_utc_preference() {
+    let raw = BankTransaction {
+        booking_date: None.into(),
+        value_date: Some("2098-08-01T00:30:00+03:00".into()),
+        ..Default::default()
+    };
+    let dto = bank_dto(1, 1, &raw, Some("EUR".into()));
+    assert_eq!(
+        dto.date.unwrap().format("%Y-%m-%d").to_string(),
+        "2098-07-31"
+    );
+    assert_eq!(dto.date_kind, Some(DateKind::Value));
+    assert_eq!(dto.planning_month.as_deref(), Some("2098-07"));
+}
+
+#[tokio::test]
 async fn memory_demo_crud_rules_splits_planning_and_settlement() {
     let owner = format!("demo:{}", uuid::Uuid::new_v4());
     create(owner.clone()).await.unwrap();
@@ -223,4 +311,73 @@ async fn provider_correction_updates_existing_demo_row_without_double_counting()
     assert_eq!(tenant.transactions.len(), 2);
     assert_eq!(tenant.account_dtos()[0].balance, Decimal::from(-31));
     remove(&owner).await;
+}
+
+#[test]
+fn demo_plan_rejects_invalid_requests_before_lookup_or_mutation() {
+    let mut tenant = Tenant::new().unwrap();
+    let original_next_id = tenant.next_id;
+    for (field, value) in [
+        ("name", r#"" ""#),
+        ("amount", r#""-1""#),
+        ("amount", r#""0.001""#),
+        ("currency", r#""EURO""#),
+        ("transaction_ids", "[1,1]"),
+    ] {
+        let name = if field == "name" {
+            value
+        } else {
+            r#""Repair""#
+        };
+        let amount = if field == "amount" { value } else { r#""10""# };
+        let currency = if field == "currency" {
+            value
+        } else {
+            r#""EUR""#
+        };
+        let ids = if field == "transaction_ids" {
+            value
+        } else {
+            "[]"
+        };
+        let body = format!(
+            r#"{{"name":{name},"month":"2098-06","direction":"DBIT","amount":{amount},"currency":{currency},"transaction_ids":{ids}}}"#
+        );
+        // PATCH validates before reporting that this item does not exist.
+        let patch = format!(r#"{{"{field}":{value}}}"#);
+        let error = request(&mut tenant, "PATCH", "/api/plan/items/999", &patch).unwrap_err();
+        assert_eq!(error.0, axum::http::StatusCode::UNPROCESSABLE_ENTITY);
+        let error = request(&mut tenant, "POST", "/api/plan/items", &body).unwrap_err();
+        assert_eq!(error.0, axum::http::StatusCode::UNPROCESSABLE_ENTITY);
+    }
+    for body in ["{", r#"{"amount":null}"#, r#"{"month":"2098-07"}"#] {
+        let response = request(&mut tenant, "PATCH", "/api/plan/items/999", body)
+            .unwrap_err()
+            .into_response();
+        assert_eq!(
+            response.status(),
+            axum::http::StatusCode::UNPROCESSABLE_ENTITY
+        );
+        assert_eq!(response.headers()["content-type"], "application/json");
+    }
+    assert!(tenant.items.is_empty());
+    assert_eq!(tenant.next_id, original_next_id);
+}
+
+#[test]
+fn demo_plan_response_sorts_links() {
+    let tenant = Tenant::new().unwrap();
+    let item = PlanItemDto {
+        id: 1,
+        name: "Repair".into(),
+        month: "2098-06".into(),
+        direction: Direction::Debit,
+        amount: Decimal::TEN,
+        currency: "EUR".into(),
+        payment_status: PaymentStatus::Auto,
+        transaction_ids: vec![3, 1, 2],
+        actual: Decimal::ZERO,
+        remaining: Decimal::ZERO,
+    };
+    assert_eq!(tenant.item_dto(&item).transaction_ids, vec![1, 2, 3]);
 }

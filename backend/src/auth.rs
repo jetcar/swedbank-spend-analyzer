@@ -206,11 +206,18 @@ pub async fn verify(state: &AppState, token: &str, access: bool) -> Result<Claim
         .map_err(|_| unauthorized())?
         .claims;
     claims.email = claims.email.trim().to_lowercase();
-    if claims.sub.is_empty()
-        || claims.iat > Utc::now().timestamp()
-        || !state.config.allowed_emails.contains(&claims.email)
-    {
+    if claims.sub.is_empty() || claims.iat > Utc::now().timestamp() {
         return Err(unauthorized());
+    }
+    if !state.config.allowed_emails.contains(&claims.email) {
+        return Err(if access {
+            unauthorized()
+        } else {
+            AppError(
+                StatusCode::FORBIDDEN,
+                "This Passi account is not allowed".into(),
+            )
+        });
     }
     if access
         && (!claims
@@ -422,20 +429,47 @@ async fn callback(
     State(state): State<AppState>,
     Query(query): Query<CallbackQuery>,
 ) -> Result<Response, AppError> {
-    let id = query.state.ok_or_else(unauthorized)?;
+    if let Some(error) = query.error.filter(|error| !error.is_empty()) {
+        if let Some(id) = query.state {
+            state.auth.pending.lock().await.remove(&id);
+        }
+        return Err(AppError(
+            StatusCode::UNAUTHORIZED,
+            format!("Passi authorization failed: {error}"),
+        ));
+    }
+    let incomplete = || {
+        AppError(
+            StatusCode::BAD_REQUEST,
+            "Passi authorization callback is incomplete".into(),
+        )
+    };
+    let id = query
+        .state
+        .filter(|id| !id.is_empty())
+        .ok_or_else(incomplete)?;
+    let code = query
+        .code
+        .filter(|code| !code.is_empty())
+        .ok_or_else(incomplete)?;
+    let invalid_state = || {
+        AppError(
+            StatusCode::BAD_REQUEST,
+            "Invalid or expired Passi authorization state".into(),
+        )
+    };
     let pending = state
         .auth
         .pending
         .lock()
         .await
         .remove(&id)
-        .ok_or_else(unauthorized)?;
+        .ok_or_else(invalid_state)?;
     // ADR-003 deliberately permits completing Passi login in another browser.
     // Single-use state, nonce, code exchange and PKCE still bind the OIDC flow.
-    if pending.expires < Instant::now() || query.error.is_some() {
-        return Err(unauthorized());
+    if pending.expires < Instant::now() {
+        return Err(invalid_state());
     }
-    let code = query.code.ok_or_else(unauthorized)?;
     let tokens = state
         .http
         .post(&state.config.token_endpoint)

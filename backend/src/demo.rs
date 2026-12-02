@@ -355,14 +355,6 @@ impl Tenant {
             && currency == Some(&item.currency)
     }
     fn validate_item(&self, item: &PlanItemDto) -> Result<Decimal> {
-        domain::validate_name(&item.name).map_err(|e| bad(&e))?;
-        domain::validate_money(item.amount).map_err(|e| bad(&e))?;
-        domain::validate_currency(&item.currency).map_err(|e| bad(&e))?;
-        domain::validate_transaction_ids(&item.transaction_ids).map_err(|e| bad(&e))?;
-        domain::month_bounds(&item.month).map_err(|e| bad(&e))?;
-        if item.amount <= Decimal::ZERO {
-            return Err(bad("Amount must be positive"));
-        }
         let mut actual = Decimal::ZERO;
         for id in &item.transaction_ids {
             let t = self
@@ -388,6 +380,7 @@ impl Tenant {
     }
     fn item_dto(&self, item: &PlanItemDto) -> PlanItemDto {
         let mut item = item.clone();
+        item.transaction_ids.sort_unstable();
         item.actual = self
             .transactions
             .iter()
@@ -740,7 +733,10 @@ fn dispatch(
                 .iter()
                 .filter(|row| {
                     let x = &row.dto;
-                    let date = x.booking_date.or(x.value_date).map(|d| d.date_naive());
+                    let date = x
+                        .booking_date
+                        .or(x.value_date)
+                        .map(|d| d.with_timezone(&Utc).date_naive());
                     t.tracked(x.account_id)
                         && (!expenses || x.direction == Some(Direction::Debit))
                         && q.before_id.is_none_or(|id| x.id < id)
@@ -822,11 +818,9 @@ fn dispatch(
                     .iter()
                     .find(|c| c.dto.id == cid)
                     .ok_or_else(missing)?;
-                if t.transactions[index]
-                    .dto
-                    .booking_date
-                    .is_some_and(|d| d.format("%Y-%m").to_string() != c.dto.month)
-                {
+                if t.transactions[index].dto.booking_date.is_some_and(|d| {
+                    d.with_timezone(&Utc).format("%Y-%m").to_string() != c.dto.month
+                }) {
                     return Err(bad("Category belongs to another month"));
                 }
             }
@@ -865,6 +859,7 @@ fn dispatch(
             let month = x
                 .booking_date
                 .ok_or_else(|| bad("Expense cannot be split"))?
+                .with_timezone(&Utc)
                 .format("%Y-%m")
                 .to_string();
             domain::validate_splits(amount, &input.splits).map_err(|e| bad(&e))?;
@@ -971,10 +966,12 @@ fn dispatch(
             Ok(json(t.plan(&month)?))
         }
         ("plan", "POST", None, None) if segments.get(2) == Some(&"items") => {
-            let input: NewPlanItem = read(body)?;
+            let input: NewPlanItem = serde_json::from_slice(body)
+                .map_err(|e| crate::api::planning::invalid_input(&e.to_string()))?;
+            let name = crate::api::planning::validate_new(&input)?;
             let item = PlanItemDto {
                 id: t.next_id,
-                name: input.name.trim().into(),
+                name,
                 month: input.month,
                 direction: input.direction,
                 amount: input.amount,
@@ -993,15 +990,17 @@ fn dispatch(
         }
         ("plan", "PATCH", None, Some(id)) if segments.get(2) == Some(&"items") => {
             let id = id.parse::<i32>().map_err(|_| missing())?;
-            let input: PlanItemSettings = read(body)?;
+            let input: PlanItemSettings = serde_json::from_slice(body)
+                .map_err(|e| crate::api::planning::invalid_input(&e.to_string()))?;
+            let name = crate::api::planning::validate_patch(&input)?;
             let index = t
                 .items
                 .iter()
                 .position(|i| i.id == id)
                 .ok_or_else(missing)?;
             let mut item = t.items[index].clone();
-            if let Some(v) = input.name {
-                item.name = v.trim().into();
+            if let Some(v) = name {
+                item.name = v;
             }
             if let Some(v) = input.amount {
                 item.amount = v;
@@ -1141,7 +1140,7 @@ fn reports(t: &Tenant, resource: &str, q: DemoQuery) -> Result<Response> {
             let name = match group {
                 "month" => x
                     .booking_date
-                    .map(|d| d.format("%Y-%m").to_string())
+                    .map(|d| d.with_timezone(&Utc).format("%Y-%m").to_string())
                     .unwrap_or_else(|| "Без даты".into()),
                 "category" => x.category.unwrap_or_else(|| "Без категории".into()),
                 _ => x.description.unwrap_or_else(|| "Без описания".into()),
@@ -1336,7 +1335,7 @@ pub async fn import_bank_data(
                         merged
                             .booking_date
                             .as_deref()
-                            .and_then(domain::parse_bank_date),
+                            .and_then(domain::parse_display_date),
                     )
                     .min();
                 if let Some(first) = first {
@@ -1391,17 +1390,22 @@ fn bank_dto(
                 .map(|d| d.and_utc())
         });
     let booking_date = if raw.booking_date.is_missing() {
-        stored_date
+        stored_date.map(|d| d.fixed_offset())
     } else {
         raw.booking_date
             .as_deref()
-            .and_then(domain::parse_bank_date)
+            .and_then(domain::parse_display_date)
     };
     let transaction_date = raw
         .transaction_date
         .as_deref()
-        .and_then(domain::parse_bank_date);
-    let value_date = raw.value_date.as_deref().and_then(domain::parse_bank_date);
+        .and_then(domain::parse_display_date);
+    // Match the database-backed API's stored UTC value-date preference.
+    let value_date = raw
+        .value_date
+        .as_deref()
+        .and_then(domain::parse_bank_date)
+        .map(|date| date.fixed_offset());
     let (date, date_kind) = if booking_date.is_some() {
         (booking_date, Some(DateKind::Booking))
     } else if transaction_date.is_some() {
@@ -1424,7 +1428,7 @@ fn bank_dto(
         transaction_date,
         value_date,
         planning_month: stored_date
-            .or(value_date)
+            .or(value_date.map(|d| d.with_timezone(&Utc)))
             .map(|d| d.format("%Y-%m").to_string()),
         amount,
         amount_exact: amount.map(|v| format!("{v:.2}")),
