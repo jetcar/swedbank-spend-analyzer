@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted — implementation under verification on `codex/rust-typescript`.
+Accepted — implemented on `codex/rust-typescript`; production rollout is separate.
 
 ## Date
 

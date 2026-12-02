@@ -17,10 +17,11 @@ COPY backend/src ./src
 RUN cargo build --locked --release --bin passi-finance
 
 # Includes CA certificates and timezone data, but no shell/package manager.
-# Preserve the existing UID for root-owned read-only banking key mounts.
+# Standalone containers run unprivileged; Compose documents legacy key-mount overrides.
 FROM gcr.io/distroless/static-debian13:latest@sha256:4c2cd1dee442c9a99924a378c7c126fac8fef14771579ef567c3f2bdd7a5122a
 WORKDIR /app
 ENV BIND_ADDRESS=0.0.0.0:8000 FRONTEND_DIR=/app/frontend-dist RUST_LOG=info
 COPY --from=backend /build/backend/target/release/passi-finance /usr/local/bin/passi-finance
 COPY --from=frontend /build/frontend-dist ./frontend-dist
+USER 65532:65532
 CMD ["passi-finance"]

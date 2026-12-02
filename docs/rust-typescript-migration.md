@@ -6,6 +6,14 @@ The container builds `backend/` into `passi-finance` and `app/static/*.ts` into
 hashed browser JavaScript. Python files under `app/` and their unittest suites are
 historical references, not the deployed implementation.
 
+The distroless image defaults to unprivileged UID/GID `65532:65532`. Both Compose
+configurations explicitly retain the legacy `0:0` user for app and MCP because
+existing banking PEM mounts are root-owned mode `0600`. This does not change host
+key permissions or expand the prior deployment's privileges. Read-only filesystems,
+dropped capabilities and `no-new-privileges` remain enabled. A future nonroot
+Compose migration requires deliberately provisioning key ownership for UID 65532;
+do not make private keys world-readable.
+
 All financial amounts on the API are decimal strings (`"55.14"`, not `55.14`).
 Rust DTOs define concrete fields; generated declarations live in
 `backend/bindings/`. Frontend response decoders validate JSON before use.
@@ -35,6 +43,13 @@ cargo test --locked --all-targets -- --include-ignored
 CI supplies its own PostgreSQL service and executes these tests. Never point tests
 at the production database. Ignored-by-default tests are not evidence of a
 successful database test unless the integration command was actually run.
+
+Local verification on 2026-12-02 passed 36 Rust tests (including PostgreSQL,
+OIDC/session/MCP and bank replay regressions), strict Clippy, 84 frontend tests,
+strict TypeScript and the 70-layout browser suite. The final static runtime
+passed web/MCP/authorization/cache smoke checks and Trivy HIGH/CRITICAL scanning
+without exclusions. GitHub checks remain the authoritative check for each PR
+revision; these results do not describe the currently deployed Python service.
 
 ## Native development
 

@@ -10,6 +10,8 @@ x-logging: &cloud-logging
 
 services:
   app:
+    # Existing banking keys are root-owned mode 0600; retain legacy access without widening host permissions.
+    user: "0:0"
     logging: *cloud-logging
     image: ${APP_IMAGE:-jetcar/bank-app:latest}
     restart: unless-stopped
@@ -43,6 +45,8 @@ services:
         condition: service_started
 
   mcp:
+    # Same legacy key-mount compatibility as app; all capabilities remain dropped.
+    user: "0:0"
     logging: *cloud-logging
     image: ${APP_IMAGE:-jetcar/bank-app:latest}
     command: [passi-finance, --mcp-only]

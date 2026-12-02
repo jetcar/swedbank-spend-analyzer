@@ -1,5 +1,7 @@
 services:
   app:
+    # Existing banking keys are root-owned mode 0600; retain legacy access without widening host permissions.
+    user: "0:0"
     build: .
     env_file:
       - ${APP_ENV_FILE:-.env}
@@ -24,6 +26,8 @@ services:
         condition: service_started
 
   mcp:
+    # Same legacy key-mount compatibility as app; all capabilities remain dropped.
+    user: "0:0"
     build: .
     command: ["passi-finance", "--mcp-only"]
     env_file:
