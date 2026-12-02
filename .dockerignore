@@ -9,3 +9,4 @@ node_modules
 .security-reports
 graphify-out
 frontend-dist
+backend/target

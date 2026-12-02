@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { readFile, mkdir } from 'node:fs/promises';
 import { chromium } from 'playwright';
+import { accountDto, categoryDto, transactionDto } from './api-fixtures.js';
 
 const server = createServer(async (request,response) => {
   const name = request.url === '/' ? 'index.html' : request.url.replace('/static/','');
@@ -42,6 +43,7 @@ try {
   let lastSuccessAt = null, failSync = false;
   const planItems = [];
   let nextPlanItemId = 1, failPlanWrite = false, failPlanReload = false;
+  let holdPlanReload;
   const planSnapshot = selectedMonth => ({
     month: selectedMonth, is_current_month: selectedMonth === month,
     totals: [{currency:'EUR',balance:accounts[0].balance,expected_income:'500.00',expected_expense:'170.00',closing_balance:selectedMonth === month ? '10000000000000329.99' : null}],
@@ -55,6 +57,7 @@ try {
     if (path === '/api/events') {await route.fulfill({contentType:'text/event-stream',body:expireEvents?'event: expired\ndata: {}\n\n':': ready\n\n'});return;}
     if (path === '/api/accounts') result = accounts;
     else if (path === '/api/plan') {
+      if (holdPlanReload) await holdPlanReload();
       if (failPlanReload) {failPlanReload=false;await route.fulfill({status:500,json:{detail:'Plan refresh failed'}});return;}
       result = planSnapshot(url.searchParams.get('month'));
     }
@@ -110,6 +113,7 @@ try {
       const category={budget_period:'month',...request.postDataJSON(),id:3,spent:0,earned:0,enabled:true};
       category.monthly_budget=monthlyBudget(category);
       categories.push(category);
+      result = category;
     } else if (/^\/api\/categories\/\d+$/.test(path)) {
       categoryPatchCount++;
       if (failCategory) {await route.fulfill({status:500,json:{detail:'test failure'}});return;}
@@ -121,10 +125,20 @@ try {
       lastCategoryPatch=request.postDataJSON();
       Object.assign(category,request.postDataJSON());
       category.monthly_budget=monthlyBudget(category);
+      result = category;
     }
+    if (path === '/api/accounts') result = result.map(accountDto);
+    if (path === '/api/categories') result = Array.isArray(result) ? result.map(categoryDto) : categoryDto(result);
+    if (/^\/api\/categories\/\d+$/.test(path) && request.method() !== 'DELETE') result = categoryDto(result);
+    if (path === '/api/transactions') result = result.map(row => transactionDto({ planning_month: row.date?.slice(0,7) ?? null, ...row }));
+    if (path.endsWith('/balance')) result.id = Number(path.split('/')[3]);
+    if (path === '/api/plan') {
+      result.categories = result.categories.map(row => ({ ...row, available_budget: String(row.available_budget ?? row.monthly_budget), forecast_budget: String(row.forecast_budget ?? row.monthly_budget) }));
+    }
+    if (/^\/api\/plan\/items(?:\/\d+)?$/.test(path) && request.method() !== 'DELETE') result = { ...result, actual: '0.00', remaining: String(result.amount) };
     await route.fulfill({json:result});
   });
-  await page.route('**/auth/status',route=>route.fulfill({json:{enabled:true,authenticated:true}}));
+  await page.route('**/auth/status',route=>route.fulfill({json:{enabled:true,authenticated:true,demo:false}}));
   await page.route('**/auth/demo',route=>route.fulfill({contentType:'text/html',body:'Demo entry'}));
   const base='http://127.0.0.1:'+server.address().port;
   await page.goto(base);
@@ -192,14 +206,39 @@ try {
   await page.locator('[data-currency-form="2"] button[type=submit]').click();
   await page.waitForFunction(()=>document.querySelector('[data-currency-edit="2"]')?.parentElement.querySelector('strong')?.textContent==='USD');
   assert.equal(accounts[1].currency,'USD');
+  // A refresh already in flight must not replace the focused account editor.
+  let releaseReload, signalReloadStarted;
+  const reloadHeld = new Promise(resolve => { releaseReload = resolve; });
+  const reloadStarted = new Promise(resolve => { signalReloadStarted = resolve; });
+  holdPlanReload = async () => { signalReloadStarted(); await reloadHeld; };
+  accounts[0].name = 'Reloaded account';
+  await page.locator('#language').selectOption('ru');
+  await reloadStarted;
   await page.locator('[data-name-edit="1"]').click();
-  await page.locator('#account-name-1').fill('Main spending');
+  const nameInput = await page.locator('#account-name-1').elementHandle();
+  await page.locator('#account-name-1').fill('Main');
+  holdPlanReload = undefined;
+  releaseReload();
+  await page.waitForFunction(() => document.querySelector('#account-summary')?.textContent.includes('Reloaded account'));
+  assert.equal(await nameInput.evaluate(input => input.isConnected && document.activeElement === input), true,
+    'In-flight refresh must preserve the focused account editor');
+  await page.keyboard.type(' spending');
+  await page.locator('[data-currency-edit="2"]').click();
+  await page.locator('#account-currency-2').fill('EUR');
   await page.locator('[data-name-form="1"] button[type=submit]').click();
   await page.locator('[data-name-edit="1"]').waitFor();
   assert.equal(accounts[0].name,'Main spending');
   assert.match(await page.locator('[data-account-card="1"]').innerText(),/Main spending[\s\S]*1234/);
+  assert.equal(await page.locator('#account-currency-2').inputValue(), 'EUR');
+  await page.locator('[data-name-edit="1"]').click();
+  await page.locator('#account-name-1').fill('Unsaved draft');
+  await page.locator('#account-currency-2').fill('USD');
+  await page.locator('[data-currency-form="2"] button[type=submit]').click();
+  await page.locator('[data-currency-edit="2"]').waitFor();
+  assert.equal(await page.locator('#account-name-1').inputValue(), 'Unsaved draft');
+  await page.locator('[data-name-cancel="1"]').click();
   failMonitor=true;
-  await page.locator('[data-account-id="1"]').uncheck();
+  await page.locator('[data-account-id="1"]').click();
   await page.waitForFunction(()=>{const input=document.querySelector('[data-account-id="1"]');return input.checked&&!input.disabled;});
   assert.equal(accounts[0].monitored,true);
   failMonitor=false;
@@ -340,7 +379,7 @@ try {
   await page.locator('#split-save').click();
   await page.locator('#split-modal').waitFor({state:'hidden'});
   assert.equal(transactions[1].splits.length,2);
-  assert.equal(transactions[1].splits.reduce((sum,row)=>sum+row.amount,0),30);
+  assert.equal(transactions[1].splits.reduce((sum,row)=>sum+Number(row.amount),0),30);
   const balanceBeforeExclusion = await page.locator('#total-balance').innerText();
   await page.locator('#transactions .transaction-row').click();
   failStatistics=true;
@@ -380,7 +419,7 @@ try {
   await page.locator('#category-form [name=budget_period]').selectOption('week');
   await page.locator('#category-form button[type=submit]').click();
   await page.locator('[data-manager-category="3"]').waitFor();
-  assert.equal(categories[2].budget,-500);
+  assert.equal(categories[2].budget,'-500');
   assert.equal(categories[2].budget_period,'week');
   assert.equal(await page.locator('[data-category-budget-period="3"]').inputValue(),'week');
   const categoryName = page.locator('[data-category-name="3"]');
@@ -388,7 +427,7 @@ try {
   await categoryName.press('Enter');
   await page.waitForFunction(()=>document.querySelector('[data-category-name="3"]').value==='Consulting'&&!document.querySelector('[data-category-name="3"]').disabled);
   assert.deepEqual(lastCategoryPatch,{name:'Consulting'});
-  assert.equal(categories[2].budget,-500);
+  assert.equal(categories[2].budget,'-500');
   assert.equal(await page.locator('#category-filter option[value="3"]').textContent(),`${categories[2].icon} Consulting`);
   const ruleForm = page.locator('[data-category-rule-form="3"]');
   await ruleForm.locator('[name="keyword"]').fill('CUBE CAFE');
@@ -560,6 +599,26 @@ try {
   await page.locator('#load-more-recent').click();
   assert.equal(await page.locator('#recent-transactions .transaction-row').count(),6);
   assert.equal(await page.locator('#load-more-recent').isHidden(),true);
+  // Exact decimal drafts must survive input editing and JSON submission at large values.
+  transactions[1].amount='99999999999999.99';
+  transactions[1].amount_exact='99999999999999.99';
+  transactions[1].splits=[];
+  await page.reload();
+  await page.locator('[data-view="overview"]').click();
+  await page.locator('#load-more-recent').click();
+  await page.locator('#recent-transactions [data-transaction="1"]').click();
+  await page.locator('#detail-split').click();
+  assert.equal(await page.locator('[data-split-amount="0"]').inputValue(),'50000000000000.00');
+  assert.equal(await page.locator('[data-split-amount="1"]').inputValue(),'49999999999999.99');
+  await page.locator('[data-split-amount="1"]').fill('0.01');
+  assert.equal(await page.locator('[data-split-amount="0"]').inputValue(),'99999999999999.98');
+  await page.locator('#split-save').click();
+  await page.locator('#split-modal').waitFor({state:'hidden'});
+  assert.deepEqual(transactions[1].splits.map(row=>row.amount),['99999999999999.98','0.01']);
+  await page.locator('#recent-transactions [data-transaction="1"]').click();
+  await page.locator('#detail-split').click();
+  assert.equal(await page.locator('[data-split-amount="0"]').inputValue(),'99999999999999.98');
+  await page.locator('#split-cancel').click();
   emptyMonth=true;
   await page.locator('#category-month').fill('2025-01');
   await page.waitForFunction(()=>!document.querySelector('#plan-forecast .forecast-value'));

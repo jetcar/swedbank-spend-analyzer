@@ -1,5 +1,13 @@
 # Implementation Plan: Monthly Categories
 
+## Expanded parity verification — 2026-12-02
+
+Contract: `SPEC-parity-expansion.md`. Independent slices: concurrent persistence
+and migrations; multi-process scheduler; MCP through local gateway; browser
+workflows on real HTTP servers. Run each on Python and Rust, review independently,
+then integrate verified commands into CI and record a capability coverage matrix.
+Only synthetic local databases and providers; no deployment or real account data.
+
 ## Monthly plan forecast — 2026-11-11
 
 Approved contract: `SPEC-month-forecast.md`. Categories remain recurring plans;
@@ -81,3 +89,24 @@ OIDC callback behavior, existing HTTP routes and the current visual design.
 3. Split dashboard feature views/editors from composition, with explicit state/callback inputs.
 4. Handle demo SSE expiry and mutation errors; exercise browser regressions and import boundaries.
 5. Run isolated PostgreSQL/backend tests, frontend unit/browser checks, document findings and update graph.
+
+## Python behavioral parity — 2026-12-02
+
+Keep the legacy tests and add Python HTTP contract tests executable against either backend.
+Use a new local PostgreSQL database per run, unique tenants per test, and a local fake bank.
+No production requests, application test backdoors, or backend-specific expected results.
+
+1. Add isolated process/SQL fixtures and verify a single account scenario on both backends.
+2. Port planning boundary scenarios and bank pending/settlement, pagination, sync-status cases.
+3. Run identical assertions on Python and Rust; report genuine incompatibilities, never hide
+   them with backend-specific assertions. Preserve old implementation-specific tests.
+4. Add CI execution and instructions, independently review fixture safety and assertions.
+# Rust parity corrections — 2026-12-02
+
+Fix the concrete regressions exposed by the unchanged shared Python suite:
+monetary wire scale, offset-preserving display dates, planning validation/link
+ordering and login rejection statuses. Keep exact numeric types and authorization
+checks. Include the memory-demo paths that share these DTOs, with independent
+review and targeted boundary tests. Completion requires all 26 shared tests on
+both backends, Rust tests including PostgreSQL, clippy, generated-type checks and
+frontend tests; no production deployment is part of this task.

@@ -17,9 +17,25 @@ concurrency:
 
 jobs:
   test:
+    # Keep this required check name stable for master branch protection.
     name: Frontend tests
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_DB: finance_test
+          POSTGRES_USER: finance
+          POSTGRES_PASSWORD: test-only-password
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U finance -d finance_test"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgresql://finance:test-only-password@localhost:5432/finance_test
+      DATABASE_URL: postgresql://finance:test-only-password@localhost:5432/finance_test
+      PASSI_AUTH_ENABLED: '0'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -29,6 +45,21 @@ jobs:
           node-version: '24'
           cache: npm
       - run: npm ci
+      - name: Install pinned Rust toolchain
+        run: rustup toolchain install 1.98.1 --profile minimal --component rustfmt,clippy
+      - name: Compile and test Rust API and authorization
+        working-directory: backend
+        run: |
+          cargo +1.98.1 fmt --check
+          cargo +1.98.1 test --locked --all-targets -- --include-ignored
+          cargo +1.98.1 clippy --locked --all-targets -- -D warnings
+      - name: Verify generated API contracts
+        working-directory: backend
+        run: |
+          cargo +1.98.1 run --locked --bin export-types
+          git diff --exit-code -- bindings
+          test -z "$(git ls-files --others --exclude-standard bindings)"
+      - run: npm run typecheck
       - run: npm test
       - name: Browser regression
         # Match package-lock.json's Playwright version; browser and OS dependencies
@@ -36,17 +67,75 @@ jobs:
         run: |
           docker run --rm -v "$PWD:/source:ro" -w /tmp/bank \
             mcr.microsoft.com/playwright:v1.64.1-noble@sha256:2f05f8a734509a7b3f26a912639488ee08f58a7b292d14d62271bcff9038768f \
-            sh -c 'cp -r /source/app /source/tests /source/scripts /source/package.json /source/package-lock.json . && npm ci && npm run test:browser'
+            sh -c 'cp -r /source/app /source/tests /source/scripts /source/package.json /source/package-lock.json /source/tsconfig.json . && mkdir backend && cp -r /source/backend/bindings backend/ && npm ci && npm run test:browser'
       - name: Check deployment scripts
         run: |
           bash -n deploy/finance-deploy.sh deploy/finance-deploy-ssh.sh
           shellcheck deploy/finance-deploy.sh deploy/finance-deploy-ssh.sh
 
-  images:
-    name: Build and publish bank-${{ matrix.name }}
-    needs: test
+  parity:
+    name: Python behavior tests (${{ matrix.backend }})
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        backend: [python, rust]
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_DB: postgres
+          POSTGRES_USER: finance
+          POSTGRES_PASSWORD: test-only-password
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U finance -d postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci && npm run build
+      - name: Install real-browser and gateway fixtures
+        run: |
+          npx playwright install --with-deps chromium
+          docker build -f deploy/Dockerfile.nginx -t bank-parity-nginx:local .
+      - name: Install Python test dependencies in an isolated environment
+        run: |
+          python3 -m venv .venv-parity
+          .venv-parity/bin/python -m pip install -r tests/parity/requirements.txt
+      - name: Compile the Rust server
+        if: matrix.backend == 'rust'
+        run: |
+          rustup toolchain install 1.98.1 --profile minimal
+          cargo +1.98.1 build --locked --manifest-path backend/Cargo.toml --bin passi-finance
+      - name: Run identical Python assertions against the selected backend
+        env:
+          TEST_DATABASE_URL: postgresql://finance:test-only-password@localhost:5432/postgres
+        run: |
+          .venv-parity/bin/python scripts/run-backend-parity.py \
+            --backend '${{ matrix.backend }}' \
+            --rust-binary backend/target/debug/passi-finance \
+            --report .security-reports/parity-${{ matrix.backend }}.json
+      - name: Retain parity results even when a backend differs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: parity-${{ matrix.backend }}
+          path: .security-reports/parity-${{ matrix.backend }}.json
+          include-hidden-files: true
+          if-no-files-found: warn
+
+  images:
+    name: Build and publish bank-${{ matrix.name }}
+    needs: [test, parity]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -98,7 +187,7 @@ jobs:
           platforms: linux/amd64
           load: true
           pull: true
-          # Re-run apk upgrade even when the pinned base image has not changed.
+          # Refresh OS security packages even when pinned base images are unchanged.
           no-cache: true
           tags: |
             bank-ci:${{ matrix.name }}
@@ -111,29 +200,18 @@ jobs:
           COMPONENT: ${{ matrix.name }}
         run: |
           case "$COMPONENT" in
-            app) docker run --rm "$IMAGE" python -c 'from app.main import app; from app.mcp_server import mcp' ;;
+            app) docker run --rm "$IMAGE" passi-finance --version ;;
             nginx) docker run --rm "$IMAGE" nginx -t ;;
             postgres) docker run --rm "$IMAGE" postgres --version ;;
           esac
 
-      - name: Check API authorization boundaries
-        if: matrix.name == 'app'
-        run: >-
-          docker run --rm -v "$PWD:/repo:ro" -w /repo bank-ci:app python -m unittest -v
-          tests.test_service_auth tests.test_mcp_security tests.test_passi_token tests.test_auth_security
-          tests.test_remember_device tests.test_month_validation tests.test_transaction_dates
-          tests.test_server_proxy_security
-
-      - name: Check built frontend and cache headers
-        if: matrix.name == 'app'
-        run: docker run --rm -v "$PWD/tests:/tests:ro" bank-ci:app python -m unittest discover -s /tests -p test_frontend_cache.py -v
-
-      - name: Check tenant SQL and persistent bank callbacks
+      - name: Check Rust runtime, frontend caching and OAuth boundaries
         if: matrix.name == 'app'
         run: |
           network=bank-ci-callback
           database=bank-ci-postgres
-          trap 'docker rm -f "$database" >/dev/null 2>&1 || true; docker network rm "$network" >/dev/null 2>&1 || true' EXIT
+          application=bank-ci-app
+          trap 'docker rm -f "$application" "$database" >/dev/null 2>&1 || true; docker network rm "$network" >/dev/null 2>&1 || true' EXIT
           docker network create "$network"
           docker run -d --name "$database" --network "$network" \
             -e POSTGRES_DB=finance -e POSTGRES_USER=finance -e POSTGRES_PASSWORD=test-only-password \
@@ -143,18 +221,18 @@ jobs:
             [[ $attempt == 30 ]] && exit 1
             sleep 1
           done
-          database_url=postgresql+asyncpg://finance:test-only-password@bank-ci-postgres:5432/finance
-          docker run --rm --network "$network" -e DATABASE_URL="$database_url" bank-ci:app \
-            python -c 'import asyncio; from app.startup import create_tables; asyncio.run(create_tables())'
-          docker run --rm --network "$network" -e DATABASE_URL="$database_url" \
-            -e TEST_DATABASE_URL="$database_url" \
-            -v "$PWD:/repo:ro" -w /repo bank-ci:app \
-            python -m unittest -v tests.test_bank_callback_security tests.test_schema_sql \
-              tests.test_category_budget tests.test_auto_sync tests.test_demo
-
-      - name: Check structured logging
-        if: matrix.name == 'app'
-        run: docker run --rm -v "$PWD/tests:/tests:ro" bank-ci:app python -m unittest discover -s /tests -p test_logging.py -v
+          docker run -d --name "$application" --network "$network" -p 127.0.0.1:18080:8000 \
+            --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges \
+            -e DATABASE_URL=postgresql://finance:test-only-password@bank-ci-postgres:5432/finance \
+            -e PASSI_AUTH_ENABLED=1 -e PASSI_CLIENT_ID=ci-only -e PASSI_ALLOWED_EMAILS=ci@example.invalid \
+            -e PASSI_SESSION_SECRET=synthetic-ci-session-secret-at-least-32-bytes \
+            -e APP_PUBLIC_URL=http://127.0.0.1:18080 -e AUTO_SYNC_ENABLED=0 bank-ci:app
+          for attempt in {1..30}; do
+            docker exec "$application" passi-finance --healthcheck && break
+            [[ $attempt == 30 ]] && { docker logs "$application"; exit 1; }
+            sleep 1
+          done
+          node tests/runtime-smoke.mjs http://127.0.0.1:18080
 
       - name: Scan for vulnerabilities
         env:

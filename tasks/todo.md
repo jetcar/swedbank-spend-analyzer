@@ -1,3 +1,16 @@
+## Expanded parity verification — 2026-12-02
+
+- [x] Persistence: deterministic concurrent scenarios and legacy upgrade preservation on both backends.
+- [x] Scheduler: durable multi-process claims, failure isolation and restart/retry on both backends.
+- [x] MCP: local gateway, signed access, real tool calls and tenant isolation on both backends.
+- [x] Browser: same real-backend workflows on both backends.
+- [x] Independent review, combined runs, CI gate and capability evidence matrix.
+
+Verified locally: shared Python 39/39 and Rust 39/39; Rust internal tests 49/49;
+frontend 162/162, typecheck, browser regression, clippy and rustfmt. Known coverage
+limits and the special MCP numeric-object wire representation are recorded in
+`docs/backend-parity-tests.md`. No deployment or remote CI run is claimed.
+
 ## Monthly plan forecast — 2026-11-11
 - [x] Category payment settings, one-off API and current-month closing forecast.
 - [x] Plan view, Overview summary, translations and accessible mobile controls.
@@ -85,3 +98,28 @@ application test environment. Coverage: `docs/backend-frontend-review.md`.
 - [x] Pass 112 backend tests, 56 frontend tests and browser regression after merging.
 - [x] Compare all existing master OpenAPI operations and schemas; no changes.
 - [x] Pass live SSE commit/rollback integration after merging master.
+
+## Shared Python parity tests — 2026-12-02
+
+- [x] Add an isolated HTTP process runner with fresh local databases and unique tenants.
+- [x] Run account, planning and bank import scenarios against Python and Rust.
+- [x] Preserve legacy tests and report Rust differences without relaxing assertions.
+- [x] Add a CI matrix that gates publication on both backends and retains failure reports.
+- [x] Complete final safety review and final suite run.
+
+Final verification: Python 26/26 passed; Rust 14/26 passed with 12 failing test
+methods (21 assertion failures, no errors/skips). Both safety review findings
+were fixed and independently rechecked. Workflow lint and diff checks passed.
+Rust failures are migration blockers, not expected-failure exceptions.
+
+## Rust parity corrections — 2026-12-02
+
+- [x] Correct planning money serialization, validation and linked-ID ordering.
+- [x] Preserve display offsets while keeping monthly calculations in UTC.
+- [x] Align login rejection statuses without weakening token validation.
+- [x] Share planning validation with demo and guard demo UTC date boundaries.
+- [x] Independent review; all three actionable findings resolved and rechecked.
+- [x] Rust: 46 tests including PostgreSQL, no skipped tests; clippy and fmt pass.
+- [x] Generated TypeScript bindings unchanged; typecheck and 161 frontend tests pass.
+- [x] Final rebuilt Rust binary passes the unchanged 26 Python parity tests.
+- [x] Confirm final Python baseline run and record final results: 26/26 passed.

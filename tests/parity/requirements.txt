@@ -1,0 +1,3 @@
+-r ../../requirements.txt
+# Windows does not provide an IANA zoneinfo database.
+tzdata==2026.6; sys_platform == "win32"

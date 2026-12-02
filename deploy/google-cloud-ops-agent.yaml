@@ -37,12 +37,32 @@ logging:
       type: parse_regex
       field: message
       regex: '^(?<nginx_time>\d{4}/\d{2}/\d{2} \d{2}:\d{2}:\d{2}) \[(?<severity>\w+)\] (?<process_id>\d+)#(?<thread_id>\d+): (?<message>.*)$'
+    # Rust tracing JSON uses level and fields.message. A direct copy into
+    # message/severity would erase legacy fields when its source is absent.
+    # Parsers only replace destinations on a match; keep the original fields
+    # object (including structured errors) and target for diagnostics.
+    # https://docs.cloud.google.com/logging/docs/agent/ops-agent/configuration#logging-processors
+    rust_message_source:
+      type: modify_fields
+      fields:
+        jsonPayload.__finance_rust_message:
+          copy_from: jsonPayload.fields.message
+    rust_message:
+      type: parse_regex
+      field: __finance_rust_message
+      regex: '^(?<message>[\s\S]*)$'
+    rust_level:
+      type: parse_regex
+      field: level
+      regex: '^(?<severity>TRACE|DEBUG|INFO|WARN|ERROR)$'
     event_severity:
       type: modify_fields
       fields:
         severity:
           move_from: jsonPayload.severity
           map_values:
+            WARN: WARNING
+            TRACE: DEBUG
             warn: WARNING
             error: ERROR
             crit: CRITICAL
@@ -83,7 +103,7 @@ logging:
     pipelines:
       docker:
         receivers: [docker]
-        processors: [docker_json, docker_source, event_json, nginx_error, event_severity]
+        processors: [docker_json, docker_source, event_json, nginx_error, rust_message_source, rust_message, rust_level, event_severity]
       finance_postgres:
         receivers: [finance_postgres]
         processors: [postgres_json, postgres_fields]

@@ -1,0 +1,42 @@
+[package]
+name = "passi-finance"
+version = "0.1.0"
+edition = "2024"
+default-run = "passi-finance"
+
+[dependencies]
+axum = { version = "0.8", features = ["macros", "form", "query"] }
+tokio = { version = "1", features = ["full"] }
+sqlx = { version = "0.8", features = ["runtime-tokio-rustls", "postgres", "chrono", "rust_decimal", "json", "uuid"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["arbitrary_precision"] }
+rust_decimal = { version = "1", features = ["serde-str"] }
+chrono = { version = "0.4", features = ["serde"] }
+chrono-tz = "0.10"
+sha2 = "0.10"
+hmac = "0.12"
+jsonwebtoken = "9"
+tower-http = { version = "0.6", features = ["fs", "trace", "cors", "set-header"] }
+tower = { version = "0.5", features = ["util"] }
+ts-rs = { version = "12", features = ["chrono-impl", "no-serde-warnings"] }
+base64 = "0.22"
+rand = "0.8"
+uuid = { version = "1", features = ["v4", "serde"] }
+regex = "1"
+async-stream = "0.3"
+futures-util = "0.3"
+subtle = "2.6"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
+rmcp = { version = "3.12", features = ["transport-streamable-http-server"] }
+schemars = "1"
+
+[dev-dependencies]
+rsa = "0.9"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = "warn"

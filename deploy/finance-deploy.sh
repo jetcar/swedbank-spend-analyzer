@@ -139,7 +139,7 @@ python3 -c 'import json,sys; assert json.load(sys.stdin)["database"] == "ok"' <<
 auth_response=$(curl --fail --silent --show-error --retry 5 --retry-delay 2 --retry-connrefused \
     --retry-all-errors --retry-max-time 60 \
     http://127.0.0.1:18000/auth/status)
-python3 -c 'import json,sys; assert json.load(sys.stdin) == {"enabled": True, "authenticated": False}' <<< "$auth_response"
+python3 -c 'import json,sys; d=json.load(sys.stdin); assert d.get("enabled") is True and d.get("authenticated") is False and d.get("demo", False) is False' <<< "$auth_response"
 metadata_response=$(curl --fail --silent --show-error --retry 5 --retry-delay 2 --retry-connrefused \
     --retry-all-errors --retry-max-time 60 \
     http://127.0.0.1:18000/.well-known/oauth-protected-resource/mcp)

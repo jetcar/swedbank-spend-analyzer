@@ -72,7 +72,13 @@ Google Cloud Ops Agent и отправляет в проект `passi-165ca` к�
 Путь исходного файла остаётся в `labels."agent.googleapis.com/log_file_path"`
 и позволяет определить контейнер или файл PostgreSQL.
 
-- Python (app, MCP, Uvicorn и библиотеки): один JSON на событие с `service`, `logger`,
+- Rust (app и MCP): JSON tracing; агент переносит `fields.message` в
+  `jsonPayload.message`, `level` — в `severity` LogEntry (`WARN` → `WARNING`,
+  `TRACE` → `DEBUG`). `target` и остальные структурированные `fields` сохраняются.
+  Метка `labels.service` берётся из Docker Compose. Этот разбор требует отдельного
+  обновления конфигурации Ops Agent на хосте по инструкции ниже; деплой приложения
+  сам её не устанавливает.
+- Прежний Python (app, MCP, Uvicorn и библиотеки): один JSON на событие с `service`, `logger`,
   `message`, `process_id`, `timestamp`. Полный traceback и цепочка исключений хранятся
   в одном поле `exception`, переводы строк экранированы. Уровень выносится в `severity` LogEntry.
 - Nginx access: JSON с `method`, `path`, числовыми `status`, `duration`, `request_id`.

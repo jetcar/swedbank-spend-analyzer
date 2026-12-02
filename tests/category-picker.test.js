@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { categoryPickerHtml, categoryShortName } from '../app/static/category-picker.js';
+import { categoryPickerHtml, categoryShortName } from '../app/static/category-picker.ts';
 
 test('shows an icon with the first two category letters', () => {
   expect(categoryShortName('транспорт')).toBe('ТР');

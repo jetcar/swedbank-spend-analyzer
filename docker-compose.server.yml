@@ -10,6 +10,8 @@ x-logging: &cloud-logging
 
 services:
   app:
+    # Existing banking keys are root-owned mode 0600; retain legacy access without widening host permissions.
+    user: "0:0"
     logging: *cloud-logging
     image: ${APP_IMAGE:-jetcar/bank-app:latest}
     restart: unless-stopped
@@ -17,6 +19,8 @@ services:
     env_file: .env.server
     environment:
       ENABLE_BANKING_API_URL: http://bank-egress:8080
+      BIND_ADDRESS: 0.0.0.0:8000
+      FRONTEND_DIR: /app/frontend-dist
       AUTO_SYNC_ENABLED: ${AUTO_SYNC_ENABLED:-1}
       AUTO_SYNC_INTERVAL_SECONDS: ${AUTO_SYNC_INTERVAL_SECONDS:-21600}
     networks: [private]
@@ -30,7 +34,7 @@ services:
       - ./secrets/enablebanking.pem:/run/secrets/enablebanking_private_key:ro
       - ${DEMO_BANK_KEY_FILE:-./secrets/enablebanking.pem}:/run/secrets/enablebanking_demo_private_key:ro
     healthcheck:
-      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+      test: [CMD, passi-finance, --healthcheck]
       interval: 15s
       timeout: 5s
       retries: 5
@@ -41,13 +45,19 @@ services:
         condition: service_started
 
   mcp:
+    # Same legacy key-mount compatibility as app; all capabilities remain dropped.
+    user: "0:0"
     logging: *cloud-logging
     image: ${APP_IMAGE:-jetcar/bank-app:latest}
-    command: [python, -m, app.mcp_server]
+    command: [passi-finance, --mcp-only]
     restart: unless-stopped
     mem_limit: 256m
+    env_file: .env.server
     environment:
-      APP_BASE_URL: http://app:8000
+      BIND_ADDRESS: 0.0.0.0:8001
+      FRONTEND_DIR: /app/frontend-dist
+      ENABLE_BANKING_API_URL: http://bank-egress:8080
+      AUTO_SYNC_ENABLED: "0"
       APP_PUBLIC_URL: https://finance.passi.cloud
       MCP_HOST: 0.0.0.0
       MCP_PORT: 8001
@@ -66,8 +76,13 @@ services:
     security_opt: ["no-new-privileges:true"]
     read_only: true
     tmpfs: [/tmp]
+    volumes:
+      - ./secrets/enablebanking.pem:/run/secrets/enablebanking_private_key:ro
+      - ${DEMO_BANK_KEY_FILE:-./secrets/enablebanking.pem}:/run/secrets/enablebanking_demo_private_key:ro
     depends_on:
       app:
+        condition: service_healthy
+      postgres:
         condition: service_healthy
       bank-egress:
         condition: service_started

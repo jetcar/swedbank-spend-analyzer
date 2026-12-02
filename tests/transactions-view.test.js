@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { highlightKeywords } from '../app/static/transactions-view.js';
+import { highlightKeywords } from '../app/static/transactions-view.ts';
 
 test('highlights category triggers without changing case and escapes transaction text', () => {
   expect(highlightKeywords('Payment CUBE cafe <x>', ['cube cafe'])).toBe(

@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
-import { formatPlanMoney, eligiblePlanTransactions, planTransactionCurrency } from '../app/static/plan-domain.js';
-import { renderForecast } from '../app/static/plan-view.js';
+import { formatPlanMoney, eligiblePlanTransactions, planTransactionCurrency } from '../app/static/plan-domain.ts';
+import { renderForecast } from '../app/static/plan-view.ts';
 
 test('forecast formatting keeps cents beyond Number precision in each locale', () => {
   for (const locale of ['en-GB', 'ru-RU', 'et-EE']) {
