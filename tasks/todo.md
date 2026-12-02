@@ -85,3 +85,16 @@ application test environment. Coverage: `docs/backend-frontend-review.md`.
 - [x] Pass 112 backend tests, 56 frontend tests and browser regression after merging.
 - [x] Compare all existing master OpenAPI operations and schemas; no changes.
 - [x] Pass live SSE commit/rollback integration after merging master.
+
+## Shared Python parity tests — 2026-12-02
+
+- [x] Add an isolated HTTP process runner with fresh local databases and unique tenants.
+- [x] Run account, planning and bank import scenarios against Python and Rust.
+- [x] Preserve legacy tests and report Rust differences without relaxing assertions.
+- [x] Add a CI matrix that gates publication on both backends and retains failure reports.
+- [x] Complete final safety review and final suite run.
+
+Final verification: Python 26/26 passed; Rust 14/26 passed with 12 failing test
+methods (21 assertion failures, no errors/skips). Both safety review findings
+were fixed and independently rechecked. Workflow lint and diff checks passed.
+Rust failures are migration blockers, not expected-failure exceptions.

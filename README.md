@@ -37,6 +37,7 @@ vulnerability reporting.
 - [Network security](SECURITY-NETWORK.md)
 - [Container security](SECURITY-IMAGES.md)
 - [Rust / TypeScript migration and verification](docs/rust-typescript-migration.md)
+- [Shared Python behavior tests for both backends](docs/backend-parity-tests.md)
 
 ## License
 

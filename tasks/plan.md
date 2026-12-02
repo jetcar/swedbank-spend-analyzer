@@ -81,3 +81,15 @@ OIDC callback behavior, existing HTTP routes and the current visual design.
 3. Split dashboard feature views/editors from composition, with explicit state/callback inputs.
 4. Handle demo SSE expiry and mutation errors; exercise browser regressions and import boundaries.
 5. Run isolated PostgreSQL/backend tests, frontend unit/browser checks, document findings and update graph.
+
+## Python behavioral parity — 2026-12-02
+
+Keep the legacy tests and add Python HTTP contract tests executable against either backend.
+Use a new local PostgreSQL database per run, unique tenants per test, and a local fake bank.
+No production requests, application test backdoors, or backend-specific expected results.
+
+1. Add isolated process/SQL fixtures and verify a single account scenario on both backends.
+2. Port planning boundary scenarios and bank pending/settlement, pagination, sync-status cases.
+3. Run identical assertions on Python and Rust; report genuine incompatibilities, never hide
+   them with backend-specific assertions. Preserve old implementation-specific tests.
+4. Add CI execution and instructions, independently review fixture safety and assertions.

@@ -72,9 +72,63 @@ jobs:
           bash -n deploy/finance-deploy.sh deploy/finance-deploy-ssh.sh
           shellcheck deploy/finance-deploy.sh deploy/finance-deploy-ssh.sh
 
+  parity:
+    name: Python behavior tests (${{ matrix.backend }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        backend: [python, rust]
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_DB: postgres
+          POSTGRES_USER: finance
+          POSTGRES_PASSWORD: test-only-password
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U finance -d postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci && npm run build
+      - name: Install Python test dependencies in an isolated environment
+        run: |
+          python3 -m venv .venv-parity
+          .venv-parity/bin/python -m pip install -r requirements.txt
+      - name: Compile the Rust server
+        if: matrix.backend == 'rust'
+        run: |
+          rustup toolchain install 1.98.1 --profile minimal
+          cargo +1.98.1 build --locked --manifest-path backend/Cargo.toml --bin passi-finance
+      - name: Run identical Python assertions against the selected backend
+        env:
+          TEST_DATABASE_URL: postgresql://finance:test-only-password@localhost:5432/postgres
+        run: |
+          .venv-parity/bin/python scripts/run-backend-parity.py \
+            --backend '${{ matrix.backend }}' \
+            --rust-binary backend/target/debug/passi-finance \
+            --report .security-reports/parity-${{ matrix.backend }}.json
+      - name: Retain parity results even when a backend differs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: parity-${{ matrix.backend }}
+          path: .security-reports/parity-${{ matrix.backend }}.json
+          include-hidden-files: true
+          if-no-files-found: warn
+
   images:
     name: Build and publish bank-${{ matrix.name }}
-    needs: test
+    needs: [test, parity]
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     strategy:
