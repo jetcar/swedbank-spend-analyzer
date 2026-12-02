@@ -17,7 +17,8 @@ concurrency:
 
 jobs:
   test:
-    name: Rust contracts and frontend tests
+    # Keep this required check name stable for master branch protection.
+    name: Frontend tests
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     services:
