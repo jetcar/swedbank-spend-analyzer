@@ -24,6 +24,9 @@ async def provision(url):
     name = 'bank_parity_' + uuid4().hex
     connection = await asyncpg.connect(url)
     try:
+        # SQL identifiers cannot be bind parameters. This identifier is only a
+        # fixed prefix plus uuid4().hex, never caller-controlled text.
+        # nosemgrep: python.lang.security.audit.formatted-sql-query.formatted-sql-query, python.lang.security.audit.sqli.asyncpg-sqli.asyncpg-sqli, python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
         await connection.execute(f'CREATE DATABASE "{name}"')
     finally:
         await connection.close()
