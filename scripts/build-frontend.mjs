@@ -18,25 +18,28 @@ export async function buildFrontend(sourceDir = join(root, 'app/static'), output
   const references = [...new Set([...pages.values()].flatMap(html =>
     [...html.matchAll(/(?:src|href)="\/static\/([^"?#]+)"/g)].map(match => match[1])))].sort();
   const manifest = {};
+  const sourceNames = new Set(await readdir(sourceDir));
+  const sourceName = name => name.endsWith('.js') && sourceNames.has(name.replace(/\.js$/, '.ts')) ? name.replace(/\.js$/, '.ts') : name;
   // esbuild hashes entry points and their shared dependencies, rewriting chunk imports.
   // https://esbuild.github.io/api/#entry-names
   const options = {
     absWorkingDir:sourceDir, outdir:join(outputDir, 'assets'), bundle:true,
+    nodePaths:[join(root, 'node_modules')],
     entryNames:'[name]-[hash]', chunkNames:'chunk-[hash]', assetNames:'[name]-[hash]',
     minify:true, metafile:true, target:'es2022', publicPath:'/static/assets',
     plugins:[{name:'static-imports', setup(builder) {
-      builder.onResolve({filter:/^\/static\//}, args => ({path:join(sourceDir, args.path.slice('/static/'.length))}));
+      builder.onResolve({filter:/^\/static\//}, args => ({path:join(sourceDir, sourceName(args.path.slice('/static/'.length)))}));
     }}],
   };
   const results = await Promise.all([
-    build({...options, entryPoints:references.filter(name => /\.(js|css)$/.test(name) && name !== 'theme.js'), format:'esm', splitting:true}),
+    build({...options, entryPoints:references.filter(name => /\.(js|css)$/.test(name) && name !== 'theme.js').map(sourceName), format:'esm', splitting:true}),
     // Keep theme initialization synchronous and external for the strict CSP.
-    build({...options, entryPoints:['theme.js'], format:'iife'}),
+    build({...options, entryPoints:[sourceName('theme.js')], format:'iife'}),
   ]);
   for (const result of results) {
     for (const [path, metadata] of Object.entries(result.metafile.outputs)) {
       if (metadata.entryPoint) {
-        manifest[relative(sourceDir, resolve(sourceDir, metadata.entryPoint)).replaceAll('\\','/')] =
+        manifest[relative(sourceDir, resolve(sourceDir, metadata.entryPoint)).replaceAll('\\','/').replace(/\.ts$/, '.js')] =
           '/static/' + relative(outputDir, resolve(sourceDir, path)).replaceAll('\\','/');
       }
     }

@@ -1,27 +1,26 @@
-FROM node:25-alpine@sha256:bdf2cca6fe3dabd014ea60163eca3f0f7015fbd5c7ee1b0e9ccb4ced6eb02ef4 AS frontend
+FROM node:24-alpine@sha256:da569d43a16b0fb87cfd57abdbf55e8bf7175a19683ebca4328bbddb68061a4c AS frontend
 WORKDIR /build
 COPY package.json package-lock.json ./
 RUN npm ci
 COPY scripts/build-frontend.mjs ./scripts/build-frontend.mjs
+COPY tsconfig.json ./tsconfig.json
+COPY backend/bindings ./backend/bindings
 COPY app/static ./app/static
 RUN npm run build
 
-FROM python:3.12-alpine@sha256:e6dae589c1c05976188fd3bd019afd091445fc533ed2ea29001beddc7368a9c8
+# The Alpine Rust toolchain links musl statically; no shared OS libraries are needed.
+FROM rust:1.98.1-alpine@sha256:7cc1c22d77d9432f7fe012a70e6d3e555af54c2a6832700ed7d553f1769ae89f AS backend
+RUN apk add --no-cache musl-dev
+WORKDIR /build/backend
+COPY backend/Cargo.toml backend/Cargo.lock ./
+COPY backend/src ./src
+RUN cargo build --locked --release --bin passi-finance
 
-ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
-
+# Includes CA certificates and timezone data, but no shell/package manager.
+# Preserve the existing UID for root-owned read-only banking key mounts.
+FROM gcr.io/distroless/static-debian13:latest@sha256:4c2cd1dee442c9a99924a378c7c126fac8fef14771579ef567c3f2bdd7a5122a
 WORKDIR /app
-
-COPY requirements.txt .
-RUN apk upgrade --no-cache \
-    && python -m pip install --no-cache-dir --upgrade pip==26.3 setuptools==84.2.1 \
-    && python -m pip install --no-cache-dir --only-binary=:all: -r requirements.txt \
-    && python -m pip check \
-    # Installation tools are not needed by the running services. Pip bundles an old setuptools.
-    && python -m pip uninstall -y pip setuptools \
-    && rm -rf /usr/local/lib/python3.12/ensurepip
-
-COPY app ./app
+ENV BIND_ADDRESS=0.0.0.0:8000 FRONTEND_DIR=/app/frontend-dist RUST_LOG=info
+COPY --from=backend /build/backend/target/release/passi-finance /usr/local/bin/passi-finance
 COPY --from=frontend /build/frontend-dist ./frontend-dist
-
-CMD ["python", "-m", "app.server"]
+CMD ["passi-finance"]

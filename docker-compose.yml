@@ -5,6 +5,8 @@ services:
       - ${APP_ENV_FILE:-.env}
     environment:
       ENABLE_BANKING_API_URL: http://bank-egress:8080
+      BIND_ADDRESS: 0.0.0.0:8000
+      FRONTEND_DIR: /app/frontend-dist
     networks: [private]
     dns: [127.0.0.1]
     dns_opt: ["timeout:1", "attempts:1"]
@@ -13,7 +15,6 @@ services:
     read_only: true
     tmpfs: [/tmp]
     volumes:
-      - ./app:/app/app:ro
       - ./secrets/enablebanking.pem:/run/secrets/enablebanking_private_key:ro
       - ${DEMO_BANK_KEY_FILE:-./secrets/enablebanking.pem}:/run/secrets/enablebanking_demo_private_key:ro
     depends_on:
@@ -24,9 +25,14 @@ services:
 
   mcp:
     build: .
-    command: ["python", "-m", "app.mcp_server"]
+    command: ["passi-finance", "--mcp-only"]
+    env_file:
+      - ${APP_ENV_FILE:-.env}
     environment:
-      APP_BASE_URL: http://app:8000
+      BIND_ADDRESS: 0.0.0.0:8001
+      FRONTEND_DIR: /app/frontend-dist
+      ENABLE_BANKING_API_URL: http://bank-egress:8080
+      AUTO_SYNC_ENABLED: "0"
       APP_PUBLIC_URL: http://localhost:8000
       MCP_HOST: 0.0.0.0
       MCP_PORT: 8001
@@ -40,9 +46,14 @@ services:
     security_opt: ["no-new-privileges:true"]
     read_only: true
     tmpfs: [/tmp]
+    volumes:
+      - ./secrets/enablebanking.pem:/run/secrets/enablebanking_private_key:ro
+      - ${DEMO_BANK_KEY_FILE:-./secrets/enablebanking.pem}:/run/secrets/enablebanking_demo_private_key:ro
     depends_on:
       app:
         condition: service_started
+      postgres:
+        condition: service_healthy
 
   postgres:
     image: bank-postgres:local

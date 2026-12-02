@@ -1,11 +1,11 @@
 import { readFileSync } from 'node:fs';
 import { afterEach, expect, test, vi } from 'vitest';
-import { messages, setLanguage, t, formatMoney, formatDate, formatPercent, transactionCount } from '../app/static/i18n.js';
+import { messages, setLanguage, t, formatMoney, formatDate, formatPercent, transactionCount } from '../app/static/i18n.ts';
 
 afterEach(() => { setLanguage('ru'); vi.unstubAllGlobals(); });
 
 test('all interface keys have English and Estonian translations with matching parameters', () => {
-  const app = readFileSync(new URL('../app/static/app.js', import.meta.url), 'utf8');
+  const app = readFileSync(new URL('../app/static/app.ts', import.meta.url), 'utf8');
   const html = ['index.html', 'login.html'].map(name => readFileSync(new URL(`../app/static/${name}`, import.meta.url), 'utf8')).join('\n');
   const keys = [...app.matchAll(/tr\('([^']+)'/g), ...html.matchAll(/data-i18n(?:-title|-placeholder|-aria-label)?="([^"]+)"/g)].map(match => match[1]);
   for (const key of keys) expect(messages, key).toHaveProperty(key);
@@ -57,7 +57,7 @@ test('restores saved language and falls back safely for unsupported values', asy
   vi.stubGlobal('localStorage', { getItem: key => storage.get(key), setItem: (key, value) => storage.set(key, value) });
   setLanguage('et');
   vi.resetModules();
-  const restored = await import('../app/static/i18n.js');
+  const restored = await import('../app/static/i18n.ts');
   expect(restored.getLanguage()).toBe('et');
   restored.setLanguage('fr');
   expect(restored.getLanguage()).toBe('ru');
@@ -66,7 +66,7 @@ test('restores saved language and falls back safely for unsupported values', asy
 test('works when browser storage is unavailable', async () => {
   vi.stubGlobal('localStorage', { getItem() { throw new Error('blocked'); }, setItem() { throw new Error('blocked'); } });
   vi.resetModules();
-  const isolated = await import('../app/static/i18n.js');
+  const isolated = await import('../app/static/i18n.ts');
   expect(isolated.getLanguage()).toBe('ru');
   isolated.setLanguage('en');
   expect(isolated.t('Сохранить')).toBe('Save');

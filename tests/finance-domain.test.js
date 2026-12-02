@@ -1,5 +1,17 @@
 import { expect, test, vi } from 'vitest';
-import { buildCashflowDays, currencyTotals, filterTransactions, loadMonthTransactions, loadRecentTransactions } from '../app/static/finance-domain.js';
+import { buildCashflowDays, currencyTotals, filterTransactions, loadMonthTransactions, loadRecentTransactions } from '../app/static/finance-domain.ts';
+import { transactionDto } from './api-fixtures.js';
+import { formatMoney } from '../app/static/i18n.ts';
+test('chart totals and tooltip amounts keep decimal cents without float artifacts', () => {
+  const rows = ['0.10', '0.20'].map(amount_exact => transactionDto({date:'2026-11-14',direction:'DBIT',amount_exact}));
+  const [day] = buildCashflowDays(rows, 1, new Date('2026-11-14T12:00:00Z'));
+  expect(day.expense).toBe('0.30');
+  expect(day.expenseCategories[0].amount).toBe('0.30');
+  expect(formatMoney(day.expense, 'EUR')).toMatch(/0[.,]30/);
+  const [large] = buildCashflowDays([...rows, transactionDto({date:'2026-11-14',direction:'DBIT',amount_exact:'99999999999999.99'})], 1, new Date('2026-11-14T12:00:00Z'));
+  expect(large.expense).toBe('100000000000000.29');
+  expect(large.expenseCategories[0].amount).toBe('100000000000000.29');
+});
 test('totals preserve cents beyond floating point precision and keep currencies separate', () => {
   expect(currencyTotals([
     {currency:'EUR',amount_exact:'9999999999999999.99'},
@@ -29,9 +41,9 @@ test('cashflow ranges include only the requested trailing calendar days', () => 
     {date:'2026-11-10T08:00:00Z',direction:'DBIT',amount_exact:'99.00'},
   ];
   expect(buildCashflowDays(rows, 3, new Date('2026-11-14T12:00:00Z'))).toEqual([
-    {date:'2026-11-12',income:20,expense:0,incomeCategories:[{key:'uncategorized',name:'',icon:'',amount:20}],expenseCategories:[]},
-    {date:'2026-11-13',income:0,expense:0,incomeCategories:[],expenseCategories:[]},
-    {date:'2026-11-14',income:0,expense:12.5,incomeCategories:[],expenseCategories:[{key:'uncategorized',name:'',icon:'',amount:12.5}]},
+    {date:'2026-11-12',income:'20.00',expense:'0.00',incomeCategories:[{key:'uncategorized',name:'',icon:'',amount:'20.00'}],expenseCategories:[]},
+    {date:'2026-11-13',income:'0.00',expense:'0.00',incomeCategories:[],expenseCategories:[]},
+    {date:'2026-11-14',income:'0.00',expense:'12.50',incomeCategories:[],expenseCategories:[{key:'uncategorized',name:'',icon:'',amount:'12.50'}]},
   ]);
 });
 test('cashflow stacks direct and split amounts by category', () => {
@@ -43,10 +55,10 @@ test('cashflow stacks direct and split amounts by category', () => {
     ]},
   ];
   const [day] = buildCashflowDays(rows, 1, new Date('2026-11-14T12:00:00Z'));
-  expect(day.expense).toBe(22.5);
+  expect(day.expense).toBe('22.50');
   expect(day.expenseCategories).toEqual([
-    {key:'🍲|Food',name:'Food',icon:'🍲',amount:16.5},
-    {key:'🚌|Travel',name:'Travel',icon:'🚌',amount:6},
+    {key:'🍲|Food',name:'Food',icon:'🍲',amount:'16.50'},
+    {key:'🚌|Travel',name:'Travel',icon:'🚌',amount:'6.00'},
   ]);
 });
 test('uncategorized bank labels cannot mislabel a combined chart segment', () => {
@@ -55,11 +67,11 @@ test('uncategorized bank labels cannot mislabel a combined chart segment', () =>
     {date:'2026-11-14',direction:'DBIT',amount_exact:'4.00',category:'Bank label B'},
   ];
   const [day] = buildCashflowDays(rows, 1, new Date('2026-11-14T12:00:00Z'));
-  expect(day.expenseCategories).toEqual([{key:'uncategorized',name:'',icon:'',amount:7}]);
+  expect(day.expenseCategories).toEqual([{key:'uncategorized',name:'',icon:'',amount:'7.00'}]);
 });
 test('loads every page before totals and sorts by banking date, independently of insertion order', async () => {
-  const first = Array.from({length:1000},(_,i) => ({id:1002-i,date:'2026-11-01',currency:'EUR',amount_exact:'0.01'}));
-  const fetcher = vi.fn().mockResolvedValueOnce(first).mockResolvedValueOnce([{id:2,date:'2026-11-02',currency:'EUR',amount_exact:'0.25'}]);
+  const first = Array.from({length:1000},(_,i) => transactionDto({id:1002-i,date:'2026-11-01',currency:'EUR',amount_exact:'0.01'}));
+  const fetcher = vi.fn().mockResolvedValueOnce(first).mockResolvedValueOnce([transactionDto({id:2,date:'2026-11-02',currency:'EUR',amount_exact:'0.25'})]);
   const result = await loadMonthTransactions(fetcher,'2026-11');
   expect(fetcher.mock.calls[1][0]).toContain('before_id=3');
   expect(result).toHaveLength(1001);
@@ -67,12 +79,12 @@ test('loads every page before totals and sorts by banking date, independently of
   expect(currencyTotals(result)).toEqual([{currency:'EUR',amount:'10.25'}]);
 });
 test('a failed page never returns a partial month as complete', async () => {
-  const fetcher = vi.fn().mockResolvedValueOnce(Array.from({length:1000},(_,i) => ({id:1001-i}))).mockRejectedValueOnce(new Error('offline'));
+  const fetcher = vi.fn().mockResolvedValueOnce(Array.from({length:1000},(_,i) => transactionDto({id:1001-i}))).mockRejectedValueOnce(new Error('offline'));
   await expect(loadMonthTransactions(fetcher,'2026-11')).rejects.toThrow('offline');
 });
 test('loads every recent transaction page for the chart', async () => {
-  const first = Array.from({length:1000},(_,i) => ({id:1001-i,date:'2026-11-14'}));
-  const fetcher = vi.fn().mockResolvedValueOnce(first).mockResolvedValueOnce([{id:1,date:'2026-10-16'}]);
+  const first = Array.from({length:1000},(_,i) => transactionDto({id:1001-i,date:'2026-11-14'}));
+  const fetcher = vi.fn().mockResolvedValueOnce(first).mockResolvedValueOnce([transactionDto({id:1,date:'2026-10-16'})]);
   const result = await loadRecentTransactions(fetcher, 30);
   expect(fetcher.mock.calls[0][0]).toContain('days=30');
   expect(fetcher.mock.calls[1][0]).toContain('before_id=2');

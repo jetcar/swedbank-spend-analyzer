@@ -27,7 +27,7 @@ test('builds hashed assets and rewrites HTML and shared module references', asyn
     expect(js).not.toMatch(/\/static\/(?:i18n|finance-domain|expense-domain)\.js/);
   }
   expect(await buildFrontend(source, output)).toEqual(first);
-  await appendFile(join(source, 'i18n.js'), '\nconsole.info("changed dependency");\n');
+  await appendFile(join(source, 'i18n.ts'), '\nconsole.info("changed dependency");\n');
   const changed = await buildFrontend(source, output);
   expect(changed['app.js']).not.toBe(first['app.js']);
   expect(changed['login.js']).not.toBe(first['login.js']);

@@ -16,8 +16,8 @@ import {
   refreshCategoryViews,
   rebalanceSplitRows,
   transactionDateLabel,
-} from '../app/static/expense-domain.js';
-import { renderBudgetStatus } from '../app/static/budget-status.js';
+} from '../app/static/expense-domain.ts';
+import { renderBudgetStatus } from '../app/static/budget-status.ts';
 
 describe('frontend helpers', () => {
   test('refreshes category status, expense lists, and daily groups as one operation', async () => {
@@ -38,7 +38,7 @@ describe('frontend helpers', () => {
   });
 
   test('every category assignment uses the shared full-view refresh path', () => {
-    const source = readFileSync(new URL('../app/static/transactions-view.js', import.meta.url), 'utf8');
+    const source = readFileSync(new URL('../app/static/transactions-view.ts', import.meta.url), 'utf8');
     const assignment = source.slice(
       source.indexOf('function openTransaction'),
       source.indexOf('function bind()'),
@@ -141,7 +141,7 @@ describe('frontend helpers', () => {
   });
 
   test('uses one transaction date renderer in every transaction list', () => {
-    const source = readFileSync(new URL('../app/static/transactions-view.js', import.meta.url), 'utf8');
+    const source = readFileSync(new URL('../app/static/transactions-view.ts', import.meta.url), 'utf8');
 
     const row = source.slice(source.indexOf('function transactionRow'), source.indexOf('function bindTransactionRows'));
     expect(row).toContain('renderTransactionDate(transaction)');
@@ -201,8 +201,8 @@ describe('frontend helpers', () => {
   });
 
   test('calculates and validates split totals in cents', () => {
-    const rows = [{ amount: 10.1 }, { amount: 9.9 }];
-    expect(calculateSplitTotal(rows)).toBe(20);
+    const rows = [{ amount: '10.10' }, { amount: '9.90' }];
+    expect(calculateSplitTotal(rows)).toBe('20.00');
     expect(isValidSplit(rows, 20)).toBe(true);
     expect(isValidSplit([{ amount: 20 }], 20)).toBe(false);
     expect(isValidSplit([{ amount: 20 }, { amount: 0 }], 20)).toBe(false);
@@ -210,15 +210,25 @@ describe('frontend helpers', () => {
   });
 
   test('automatically puts the remainder into the next split row', () => {
-    expect(rebalanceSplitRows([{ amount: 10 }, { amount: 10 }], 0, 7.25, 20)).toEqual({
-      rows: [{ amount: 7.25 }, { amount: 12.75 }],
+    expect(rebalanceSplitRows([{ amount: '10.00' }, { amount: '10.00' }], 0, '7.25', '20.00')).toEqual({
+      rows: [{ amount: '7.25' }, { amount: '12.75' }],
       balancedIndex: 1,
     });
-    expect(rebalanceSplitRows([{ amount: 10 }, { amount: 5 }, { amount: 5 }], 1, 8.4, 20)).toEqual({
-      rows: [{ amount: 10 }, { amount: 8.4 }, { amount: 1.6 }],
+    expect(rebalanceSplitRows([{ amount: '10.00' }, { amount: '5.00' }, { amount: '5.00' }], 1, '8.4', '20.00')).toEqual({
+      rows: [{ amount: '10.00' }, { amount: '8.4' }, { amount: '1.60' }],
       balancedIndex: 2,
     });
   });
+});
+
+test('split edits preserve large decimal cents and reject sub-cent drafts', () => {
+  const rows = [{ category_id: 1, amount: '99999999999999.98' }, { category_id: 2, amount: '0.01' }];
+  expect(calculateSplitTotal(rows)).toBe('99999999999999.99');
+  expect(isValidSplit(rows, '99999999999999.99')).toBe(true);
+  const result = rebalanceSplitRows(rows, 1, '0.02', '99999999999999.99');
+  expect(result.rows[0].amount).toBe('99999999999999.97');
+  expect(calculateSplitTotal(result.rows)).toBe('99999999999999.99');
+  expect(isValidSplit(rebalanceSplitRows(rows, 1, '0.001', '99999999999999.99').rows, '99999999999999.99')).toBe(false);
 });
 
 describe('daily expense domain', () => {

@@ -1,0 +1,336 @@
+use super::*;
+use crate::domain;
+use std::collections::{BTreeMap, HashSet};
+#[derive(FromRow)]
+struct Item {
+    id: i32,
+    name: String,
+    month: String,
+    direction: String,
+    amount: Decimal,
+    currency: String,
+    payment_status: String,
+}
+#[derive(FromRow)]
+struct Link {
+    item_id: i32,
+    transaction_id: i32,
+}
+fn direction_str(d: Direction) -> &'static str {
+    match d {
+        Direction::Debit => "DBIT",
+        Direction::Credit => "CRDT",
+    }
+}
+fn item_dto(item: Item, transaction_ids: Vec<i32>, actual: Decimal) -> Result<PlanItemDto> {
+    let status = categories::status(&item.payment_status)?;
+    Ok(PlanItemDto {
+        id: item.id,
+        name: item.name,
+        month: item.month,
+        direction: transactions::direction(Some(&item.direction))?
+            .ok_or_else(|| bad("Direction required"))?,
+        amount: item.amount,
+        currency: item.currency,
+        payment_status: status,
+        transaction_ids,
+        actual,
+        remaining: domain::remaining(item.amount, actual, status, ForecastMode::Payment),
+    })
+}
+async fn item(tx: &mut Db, owner: &str, id: i32) -> Result<Item> {
+    sqlx::query_as("SELECT id,name,month,direction,amount,currency,payment_status FROM plan_items WHERE owner_id=$1 AND id=$2 FOR UPDATE").bind(owner).bind(id).fetch_optional(&mut **tx).await?.ok_or_else(missing)
+}
+pub(super) async fn list(
+    State(s): State<AppState>,
+    Extension(Owner(owner)): Extension<Owner>,
+    Query(q): Query<MonthQuery>,
+) -> Result<Json<PlanDto>> {
+    let month = q.month.unwrap_or_else(current_month);
+    let mut tx = db::begin(&s.pool, &owner).await?;
+    categories::ensure_month(
+        &mut tx,
+        &owner,
+        &month,
+        q.language.as_deref().unwrap_or("ru"),
+    )
+    .await?;
+    tx.commit().await?;
+    let mut tx = db::begin_snapshot(&s.pool, &owner).await?;
+    let categories = categories::rows(&mut tx, &owner, Some(&month)).await?;
+    let transaction_rows = transactions::rows(
+        &mut tx,
+        &owner,
+        &transactions::TransactionQuery {
+            month: Some(month.clone()),
+            ..Default::default()
+        },
+        false,
+        true,
+    )
+    .await?;
+    let accounts = account_rows(&mut tx, &owner).await?;
+    let account_currency: BTreeMap<i32, Option<String>> = accounts
+        .iter()
+        .map(|a| (a.id, a.currency.clone()))
+        .collect();
+    let eligible: BTreeMap<i32, &transactions::TransactionRow> = transaction_rows
+        .iter()
+        .filter(|t| {
+            !t.excluded_from_statistics
+                && t.amount.unwrap_or_default() > Decimal::ZERO
+                && matches!(t.direction.as_deref(), Some("DBIT" | "CRDT"))
+        })
+        .map(|t| (t.id, t))
+        .collect();
+    let items:Vec<Item>=sqlx::query_as("SELECT id,name,month,direction,amount,currency,payment_status FROM plan_items WHERE owner_id=$1 AND month=$2 ORDER BY id").bind(&owner).bind(&month).fetch_all(&mut *tx).await?;
+    let links:Vec<Link>=sqlx::query_as("SELECT l.item_id,l.transaction_id FROM plan_item_transactions l JOIN plan_items p ON p.id=l.item_id WHERE p.owner_id=$1 AND p.month=$2 ORDER BY l.transaction_id").bind(&owner).bind(&month).fetch_all(&mut *tx).await?;
+    let mut reserved = HashSet::new();
+    let mut item_actuals: BTreeMap<i32, Decimal> = BTreeMap::new();
+    for link in &links {
+        if let (Some(t), Some(i)) = (
+            eligible.get(&link.transaction_id),
+            items.iter().find(|i| i.id == link.item_id),
+        ) {
+            let currency = t
+                .currency
+                .as_ref()
+                .or_else(|| account_currency.get(&t.account_id).and_then(|c| c.as_ref()));
+            if t.direction.as_deref() == Some(&i.direction) && currency == Some(&i.currency) {
+                *item_actuals.entry(i.id).or_default() += t.amount.unwrap_or_default();
+                reserved.insert(t.id);
+            }
+        }
+    }
+    let ids: Vec<i32> = eligible.keys().copied().collect();
+    let splits = transactions::splits(&mut tx, &ids).await?;
+    let mut actuals: BTreeMap<(Option<i32>, String, Option<String>), Decimal> = BTreeMap::new();
+    for t in eligible.values().filter(|t| !reserved.contains(&t.id)) {
+        let currency = t
+            .currency
+            .clone()
+            .or_else(|| account_currency.get(&t.account_id).cloned().flatten());
+        let direction = t.direction.clone().unwrap_or_default();
+        let allocations: Vec<_> = splits
+            .iter()
+            .filter(|s| s.transaction_id == t.id)
+            .map(|s| (Some(s.category_id), s.amount))
+            .collect();
+        let allocations = if allocations.is_empty() {
+            vec![(t.category_id, t.amount.unwrap_or_default())]
+        } else {
+            allocations
+        };
+        for (cid, amount) in allocations {
+            *actuals
+                .entry((cid, direction.clone(), currency.clone()))
+                .or_default() += amount;
+        }
+    }
+    let mut totals: BTreeMap<Option<String>, PlanTotalsDto> = BTreeMap::new();
+    fn total(
+        totals: &mut BTreeMap<Option<String>, PlanTotalsDto>,
+        currency: Option<String>,
+    ) -> &mut PlanTotalsDto {
+        totals.entry(currency.clone()).or_insert(PlanTotalsDto {
+            currency,
+            balance: Decimal::ZERO,
+            expected_income: Decimal::ZERO,
+            expected_expense: Decimal::ZERO,
+            closing_balance: None,
+        })
+    }
+    for a in accounts.into_iter().filter(|a| a.monitored) {
+        total(&mut totals, a.currency).balance += a.balance;
+    }
+    let mut category_rows = Vec::new();
+    for c in categories {
+        let p = categories::period(&c.budget_period)?;
+        let mode = categories::mode(&c.forecast_mode)?;
+        let status = categories::status(&c.payment_status)?;
+        let monthly =
+            domain::effective_monthly_budget(c.budget, p, &c.month).map_err(|e| bad(&e))?;
+        let available = domain::effective_available_budget(c.budget, p, &c.month, today())
+            .map_err(|e| bad(&e))?;
+        let direction = if monthly < Decimal::ZERO {
+            "CRDT"
+        } else {
+            "DBIT"
+        };
+        let actual = actuals
+            .get(&(Some(c.id), direction.into(), Some(c.currency.clone())))
+            .copied()
+            .unwrap_or_default();
+        let forecast = domain::recurring_forecast_target(monthly, available, actual, p);
+        let pending = if c.enabled {
+            domain::remaining(forecast, actual, status, mode)
+        } else {
+            Decimal::ZERO
+        };
+        let t = total(&mut totals, Some(c.currency.clone()));
+        if direction == "CRDT" {
+            t.expected_income += pending;
+        } else {
+            t.expected_expense += pending;
+        }
+        category_rows.push(PlanCategoryDto {
+            id: c.id,
+            name: c.name,
+            icon: c.icon,
+            budget: c.budget,
+            budget_period: p,
+            monthly_budget: monthly,
+            available_budget: available,
+            forecast_budget: forecast,
+            currency: c.currency,
+            forecast_mode: mode,
+            payment_status: status,
+            enabled: c.enabled,
+            actual,
+            remaining: pending,
+        });
+    }
+    let mut item_rows = Vec::new();
+    for i in items {
+        let ids = links
+            .iter()
+            .filter(|l| l.item_id == i.id)
+            .map(|l| l.transaction_id)
+            .collect();
+        let actual = item_actuals.get(&i.id).copied().unwrap_or_default();
+        let dto = item_dto(i, ids, actual)?;
+        let t = total(&mut totals, Some(dto.currency.clone()));
+        if dto.direction == Direction::Credit {
+            t.expected_income += dto.remaining;
+        } else {
+            t.expected_expense += dto.remaining;
+        }
+        item_rows.push(dto);
+    }
+    let is_current_month = month == current_month();
+    let totals = totals
+        .into_values()
+        .map(|mut t| {
+            if is_current_month {
+                t.closing_balance = Some(t.balance + t.expected_income - t.expected_expense);
+            }
+            t
+        })
+        .collect();
+    Ok(Json(PlanDto {
+        month,
+        is_current_month,
+        totals,
+        categories: category_rows,
+        items: item_rows,
+    }))
+}
+async fn save_links(tx: &mut Db, owner: &str, item: &Item, ids: &[i32]) -> Result<Decimal> {
+    domain::validate_transaction_ids(ids).map_err(|e| bad(&e))?;
+    let (start, end) = month_bounds(&item.month)?;
+    let mut actual = Decimal::ZERO;
+    for id in ids {
+        let t = transactions::lock(tx, owner, *id).await?;
+        let eligible:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM accounts WHERE id=$1 AND monitored AND coalesce($2::text,currency)=$3)").bind(t.account_id).bind(&t.currency).bind(&item.currency).fetch_one(&mut **tx).await?;
+        let date = t.booking_date.or(t.value_date);
+        if !eligible
+            || t.excluded_from_statistics
+            || t.amount.unwrap_or_default() <= Decimal::ZERO
+            || t.direction.as_deref() != Some(&item.direction)
+            || !date.is_some_and(|d| d >= start && d < end)
+        {
+            return Err(bad(
+                "Transactions must match month, direction and currency and be tracked, non-excluded positive transactions",
+            ));
+        }
+        let conflict_exists:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM plan_item_transactions WHERE transaction_id=$1 AND item_id<>$2)").bind(id).bind(item.id).fetch_one(&mut **tx).await?;
+        if conflict_exists {
+            return Err(conflict(
+                "Transaction is already linked to another plan item",
+            ));
+        }
+        actual += t.amount.unwrap_or_default();
+    }
+    sqlx::query("DELETE FROM plan_item_transactions WHERE item_id=$1")
+        .bind(item.id)
+        .execute(&mut **tx)
+        .await?;
+    for id in ids {
+        sqlx::query("INSERT INTO plan_item_transactions(transaction_id,item_id) VALUES($1,$2)")
+            .bind(id)
+            .bind(item.id)
+            .execute(&mut **tx)
+            .await?;
+    }
+    Ok(actual)
+}
+pub(super) async fn create(
+    State(s): State<AppState>,
+    Extension(Owner(owner)): Extension<Owner>,
+    Json(input): Json<NewPlanItem>,
+) -> Result<Json<PlanItemDto>> {
+    let name = validate_name(&input.name)?;
+    month_bounds(&input.month)?;
+    validate_money(input.amount)?;
+    validate_currency(&input.currency)?;
+    if input.amount <= Decimal::ZERO {
+        return Err(bad("Amount must be positive"));
+    }
+    let mut tx = db::begin(&s.pool, &owner).await?;
+    let id:i32=sqlx::query_scalar("INSERT INTO plan_items(owner_id,name,month,direction,amount,currency,payment_status) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id").bind(&owner).bind(name).bind(&input.month).bind(direction_str(input.direction)).bind(input.amount).bind(&input.currency).bind(categories::status_str(input.payment_status)).fetch_one(&mut *tx).await?;
+    let item = item(&mut tx, &owner, id).await?;
+    let actual = save_links(&mut tx, &owner, &item, &input.transaction_ids).await?;
+    let dto = item_dto(item, input.transaction_ids, actual)?;
+    tx.commit().await?;
+    Ok(Json(dto))
+}
+pub(super) async fn update(
+    State(s): State<AppState>,
+    Extension(Owner(owner)): Extension<Owner>,
+    Path(id): Path<i32>,
+    Json(input): Json<PlanItemSettings>,
+) -> Result<Json<PlanItemDto>> {
+    let mut tx = db::begin(&s.pool, &owner).await?;
+    let mut item = item(&mut tx, &owner, id).await?;
+    if let Some(name) = input.name {
+        item.name = validate_name(&name)?;
+    }
+    if let Some(d) = input.direction {
+        item.direction = direction_str(d).into();
+    }
+    if let Some(amount) = input.amount {
+        validate_money(amount)?;
+        if amount <= Decimal::ZERO {
+            return Err(bad("Amount must be positive"));
+        }
+        item.amount = amount;
+    }
+    if let Some(c) = input.currency {
+        validate_currency(&c)?;
+        item.currency = c;
+    }
+    if let Some(p) = input.payment_status {
+        item.payment_status = categories::status_str(p).into();
+    }
+    let ids=match input.transaction_ids{Some(ids)=>ids,None=>sqlx::query_scalar("SELECT transaction_id FROM plan_item_transactions WHERE item_id=$1 ORDER BY transaction_id").bind(id).fetch_all(&mut *tx).await?};
+    let actual = save_links(&mut tx, &owner, &item, &ids).await?;
+    sqlx::query("UPDATE plan_items SET name=$1,direction=$2,amount=$3,currency=$4,payment_status=$5 WHERE id=$6 AND owner_id=$7").bind(&item.name).bind(&item.direction).bind(item.amount).bind(&item.currency).bind(&item.payment_status).bind(id).bind(&owner).execute(&mut *tx).await?;
+    let dto = item_dto(item, ids, actual)?;
+    tx.commit().await?;
+    Ok(Json(dto))
+}
+pub(super) async fn delete(
+    State(s): State<AppState>,
+    Extension(Owner(owner)): Extension<Owner>,
+    Path(id): Path<i32>,
+) -> Result<Json<Deleted>> {
+    let mut tx = db::begin(&s.pool, &owner).await?;
+    item(&mut tx, &owner, id).await?;
+    sqlx::query("DELETE FROM plan_items WHERE id=$1 AND owner_id=$2")
+        .bind(id)
+        .bind(owner)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(Json(Deleted { id, deleted: true }))
+}

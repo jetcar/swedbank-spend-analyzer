@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { startLiveRefresh } from '../app/static/live-refresh.js';
+import { startLiveRefresh } from '../app/static/live-refresh.ts';
 
 let source;
 let stop;
