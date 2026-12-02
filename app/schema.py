@@ -79,6 +79,7 @@ async def _upgrade_tenant_schema(connection, schema: str, owner_id: str) -> None
         "ALTER TABLE %(schema)s.categories ADD COLUMN IF NOT EXISTS rule_group VARCHAR(36)",
         "ALTER TABLE %(schema)s.accounts ADD COLUMN IF NOT EXISTS monitored BOOLEAN NOT NULL DEFAULT TRUE",
         "ALTER TABLE %(schema)s.accounts ADD COLUMN IF NOT EXISTS balance_adjustment NUMERIC(24, 2) NOT NULL DEFAULT 0",
+        "ALTER TABLE %(schema)s.accounts ADD COLUMN IF NOT EXISTS custom_name VARCHAR(100)",
         "ALTER TABLE %(schema)s.transactions ADD COLUMN IF NOT EXISTS value_date TIMESTAMPTZ",
         "ALTER TABLE %(schema)s.transactions ADD COLUMN IF NOT EXISTS category_id INTEGER",
         "ALTER TABLE %(schema)s.transactions ADD COLUMN IF NOT EXISTS excluded_from_statistics BOOLEAN NOT NULL DEFAULT FALSE",

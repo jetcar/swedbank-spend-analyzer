@@ -5,17 +5,24 @@ import { maskAccount, runAction } from './dashboard-ui.js';
 export function createAccountsView({ state, fetchJson, reload, onBalanceChange }) {
   const accountBalanceDrafts = new Map();
   const accountCurrencyDrafts = new Map();
+  const accountNameDrafts = new Map();
 
   function renderAccounts() {
     document.querySelector('#account-list').innerHTML = state.accounts.map(account => {
       const draft = accountBalanceDrafts.get(account.id);
       const currencyDraft = accountCurrencyDrafts.get(account.id);
+      const nameDraft = accountNameDrafts.get(account.id);
       const name = account.name || tr('Счёт {id}', { id: account.id });
       return `<article class="account-card" data-account-card="${escapeHtml(account.id)}">
         <label class="account-heading switch">
           <input type="checkbox" data-account-id="${escapeHtml(account.id)}" ${account.monitored ? 'checked' : ''}>
           <span><strong>${escapeHtml(name)}</strong><br><span class="muted">${escapeHtml(maskAccount(account))} · ${escapeHtml(account.currency || '')}</span></span>
         </label>
+        ${nameDraft === undefined ? `<div class="account-name-row"><span>${tr('Название счёта')}: <strong>${escapeHtml(name)}</strong></span><button type="button" class="secondary" data-name-edit="${escapeHtml(account.id)}">${tr('Изменить')}</button></div>` : `<form class="account-name-form" data-name-form="${escapeHtml(account.id)}">
+          <label for="account-name-${escapeHtml(account.id)}">${tr('Название счёта')}</label>
+          <input id="account-name-${escapeHtml(account.id)}" name="name" value="${escapeHtml(nameDraft)}" required maxlength="100" autocomplete="off">
+          <div class="account-name-actions"><button type="submit">${tr('Сохранить')}</button><button type="button" class="secondary" data-name-cancel="${escapeHtml(account.id)}">${tr('Отмена')}</button></div>
+        </form>`}
         ${currencyDraft === undefined ? `<div class="account-currency-row"><span>${tr('Валюта')}: <strong>${escapeHtml(account.currency || '—')}</strong></span><button type="button" class="secondary" data-currency-edit="${escapeHtml(account.id)}">${tr('Изменить')}</button></div>` : `<form class="account-currency-form" data-currency-form="${escapeHtml(account.id)}">
           <label for="account-currency-${escapeHtml(account.id)}">${tr('Валюта')}</label>
           <input id="account-currency-${escapeHtml(account.id)}" name="currency" value="${escapeHtml(currencyDraft)}" required maxlength="3" pattern="[A-Za-z]{3}" title="${tr('Введите трёхбуквенный код валюты')}" autocomplete="off">
@@ -45,6 +52,34 @@ export function createAccountsView({ state, fetchJson, reload, onBalanceChange }
       accountCurrencyDrafts.set(id, String(state.accounts.find(account => account.id === id).currency || ''));
       renderAccounts();
       document.querySelector(`#account-currency-${id}`).select();
+    });
+    document.querySelectorAll('[data-name-edit]').forEach(button => button.onclick = () => {
+      const id = Number(button.dataset.nameEdit);
+      accountNameDrafts.set(id, String(state.accounts.find(account => account.id === id).name || ''));
+      renderAccounts();
+      document.querySelector(`#account-name-${id}`).select();
+    });
+    document.querySelectorAll('[data-name-cancel]').forEach(button => button.onclick = () => {
+      const id = Number(button.dataset.nameCancel);
+      accountNameDrafts.delete(id);
+      renderAccounts();
+      document.querySelector(`[data-name-edit="${id}"]`).focus();
+    });
+    document.querySelectorAll('[data-name-form]').forEach(form => {
+      const id = Number(form.dataset.nameForm);
+      const button = form.querySelector('button');
+      form.elements.name.oninput = event => accountNameDrafts.set(id, event.target.value);
+      form.onsubmit = event => runAction(button, async () => {
+        if (!form.reportValidity()) return;
+        const result = await fetchJson(`/api/accounts/${id}/name`, {
+          method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name: form.elements.name.value }),
+        });
+        const account = state.accounts.find(item => item.id === id);
+        if (account) account.name = result.name;
+        accountNameDrafts.delete(id);
+        await reload();
+      }, event);
     });
     document.querySelectorAll('[data-currency-cancel]').forEach(button => button.onclick = () => {
       const id = Number(button.dataset.currencyCancel);
@@ -114,5 +149,5 @@ export function createAccountsView({ state, fetchJson, reload, onBalanceChange }
     });
   }
 
-  return { render: renderAccounts, isEditing: () => accountBalanceDrafts.size > 0 || accountCurrencyDrafts.size > 0 };
+  return { render: renderAccounts, isEditing: () => accountBalanceDrafts.size > 0 || accountCurrencyDrafts.size > 0 || accountNameDrafts.size > 0 };
 }

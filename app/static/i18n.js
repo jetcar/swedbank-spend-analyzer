@@ -111,6 +111,7 @@ export const messages = {
   'Расходы к текущей дате': ['Spending to date', 'Kulud tänase seisuga'],
   'Счета': ['Accounts', 'Kontod'],
   'Текущий баланс': ['Current balance', 'Praegune saldo'],
+  'Название счёта': ['Account name', 'Konto nimi'],
   'Изменить': ['Edit', 'Muuda'],
   'Изменить баланс: {account}': ['Edit balance: {account}', 'Muuda saldot: {account}'],
   'Новый баланс': ['New balance', 'Uus saldo'],

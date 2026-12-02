@@ -73,6 +73,7 @@ class Account(Base):
     identification_hash: Mapped[str | None] = mapped_column(String(500))
     iban: Mapped[str | None] = mapped_column(String(50))
     name: Mapped[str | None] = mapped_column(String(300))
+    custom_name: Mapped[str | None] = mapped_column(String(100))
     currency: Mapped[str | None] = mapped_column(String(3))
     monitored: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     balance_adjustment: Mapped[Decimal] = mapped_column(Numeric(24, 2), default=0, server_default="0", nullable=False)
