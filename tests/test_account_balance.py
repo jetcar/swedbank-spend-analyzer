@@ -112,6 +112,23 @@ class AccountBalanceTest(unittest.IsolatedAsyncioTestCase):
         response = await self.client.patch("/api/accounts/999999999/currency", json={"currency": "EUR"})
         self.assertEqual(response.status_code, 404)
 
+    async def test_custom_account_name_is_trimmed_saved_and_owner_scoped(self):
+        response = await self.client.patch(
+            f"/api/accounts/{self.account_id}/name", json={"name": "  Main account  "},
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json(), {"id": self.account_id, "name": "Main account"})
+        account = next(row for row in (await self.client.get("/api/accounts")).json() if row["id"] == self.account_id)
+        self.assertEqual(account["name"], "Main account")
+        self.assertEqual(account["custom_name"], "Main account")
+
+        for name in ("", "   ", "x" * 101):
+            with self.subTest(name=name):
+                response = await self.client.patch(f"/api/accounts/{self.account_id}/name", json={"name": name})
+                self.assertEqual(response.status_code, 422, response.text)
+        response = await self.client.patch("/api/accounts/999999999/name", json={"name": "Other"})
+        self.assertEqual(response.status_code, 404)
+
     async def test_assigned_currency_survives_bank_reconnection(self):
         iban = "EE000000000000001234"
         async with database.tenant_session(self.owner) as db:

@@ -64,6 +64,18 @@ class AccountCurrencySettings(BaseModel):
     currency: str = Field(pattern=r"^[A-Z]{3}$")
 
 
+class AccountNameSettings(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+
+    @field_validator("name")
+    @classmethod
+    def validate_name(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("Name must not be blank")
+        return value
+
+
 class SplitLine(BaseModel):
     category_id: int
     amount: float = Field(gt=0)

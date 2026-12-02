@@ -76,7 +76,9 @@ async def list_accounts(*, owner_id: str) -> list[dict[str, Any]]:
         {
             "id": account.id,
             "iban": account.iban,
-            "name": account.name,
+            "name": account.custom_name or account.name,
+            "bank_name": account.name,
+            "custom_name": account.custom_name,
             "currency": account.currency,
             "monitored": account.monitored,
             "balance": format(balance, ".2f"),
@@ -112,6 +114,19 @@ async def set_account_currency(*, account_id: int, settings: schemas.AccountCurr
         account.currency = settings.currency
         await db.commit()
     return {"id": account_id, "currency": settings.currency}
+
+
+async def set_account_name(*, account_id: int, settings: schemas.AccountNameSettings, owner_id: str) -> dict[str, Any]:
+    async with database.tenant_session(owner_id) as db:
+        account = await db.scalar(
+            select(Account).join(BankSession)
+            .where(BankSession.owner_id == owner_id, Account.id == account_id)
+        )
+        if account is None:
+            raise HTTPException(404, "Account not found")
+        account.custom_name = settings.name
+        await db.commit()
+    return {"id": account_id, "name": settings.name}
 
 
 async def set_account_monitoring(*, account_id: int, monitored: bool, owner_id: str) -> dict[str, Any]:

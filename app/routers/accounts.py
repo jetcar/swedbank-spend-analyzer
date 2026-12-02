@@ -28,6 +28,13 @@ async def set_account_currency(
     return await accounts_service.set_account_currency(account_id=account_id, settings=settings, owner_id=owner_id)
 
 
+@router.patch("/api/accounts/{account_id}/name")
+async def set_account_name(
+    account_id: int, settings: schemas.AccountNameSettings, owner_id: str = Depends(dependencies.current_owner_id)
+) -> dict[str, Any]:
+    return await accounts_service.set_account_name(account_id=account_id, settings=settings, owner_id=owner_id)
+
+
 @router.patch("/api/accounts/{account_id}/monitor")
 async def set_account_monitoring(
     account_id: int, monitored: bool, owner_id: str = Depends(dependencies.current_owner_id)

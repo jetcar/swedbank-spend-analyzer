@@ -25,7 +25,7 @@ try {
   });
   const errors = [];
   page.on('pageerror',error=>errors.push(error.message));
-  const accounts = [{id:1,name:'Everyday',iban:'EE000000000000001234',currency:'EUR',balance:'9999999999999999.99',monitored:true},{id:2,name:'Travel',currency:'XXX',balance:'10.25',monitored:true}];
+  const accounts = [{id:1,name:'Everyday',iban:'EE000000000000001234',currency:'EUR',balance:'9999999999999999.99',monitored:true},{id:2,name:'Travel',currency:'XXX',balance:'10.25',monitored:true},{id:3,name:'Savings',currency:'EUR',balance:'0.00',monitored:true},{id:4,name:'Credit card',iban:'EE000000000000005678',currency:'EUR',balance:'0.00',monitored:true},{id:5,name:'Hidden',currency:'EUR',balance:'30.00',monitored:false}];
   const now = new Date(), month = now.getFullYear()+'-'+String(now.getMonth()+1).padStart(2,'0');
   const today = month+'-'+String(now.getDate()).padStart(2,'0');
   const monthDays = new Date(now.getFullYear(),now.getMonth()+1,0).getDate();
@@ -89,6 +89,9 @@ try {
     } else if (path.endsWith('/currency')) {
       const account=accounts.find(item=>item.id===Number(path.split('/')[3]));
       account.currency=request.postDataJSON().currency;result={id:account.id,currency:account.currency};
+    } else if (path.endsWith('/name')) {
+      const account=accounts.find(item=>item.id===Number(path.split('/')[3]));
+      account.name=request.postDataJSON().name.trim();result={id:account.id,name:account.name};
     } else if (path.endsWith('/statistics')) {
       if (failStatistics) {await route.fulfill({status:500,json:{detail:'test failure'}});return;}
       const row=transactions.find(item=>item.id===Number(path.split('/')[3]));
@@ -130,6 +133,7 @@ try {
   assert.match(await page.locator('#total-balance').innerText(),/999/);
   assert.equal(await page.locator('#recent-transactions img').count(),0);
   assert.equal(await page.locator('#budget-summary [data-overview-category]').count(),categories.length);
+  assert.equal(await page.locator('#account-summary .compact-account').count(),4);
   await page.locator('[data-view="operations"]').click();
   assert.equal(await page.locator('#transactions .transaction-row').count(),transactions.length);
   assert.match(await page.locator('#transaction-total').innerText(),/2[\s,.]?470/);
@@ -188,6 +192,12 @@ try {
   await page.locator('[data-currency-form="2"] button[type=submit]').click();
   await page.waitForFunction(()=>document.querySelector('[data-currency-edit="2"]')?.parentElement.querySelector('strong')?.textContent==='USD');
   assert.equal(accounts[1].currency,'USD');
+  await page.locator('[data-name-edit="1"]').click();
+  await page.locator('#account-name-1').fill('Main spending');
+  await page.locator('[data-name-form="1"] button[type=submit]').click();
+  await page.locator('[data-name-edit="1"]').waitFor();
+  assert.equal(accounts[0].name,'Main spending');
+  assert.match(await page.locator('[data-account-card="1"]').innerText(),/Main spending[\s\S]*1234/);
   failMonitor=true;
   await page.locator('[data-account-id="1"]').uncheck();
   await page.waitForFunction(()=>{const input=document.querySelector('[data-account-id="1"]');return input.checked&&!input.disabled;});
