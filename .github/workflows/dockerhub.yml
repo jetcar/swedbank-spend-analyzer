@@ -100,10 +100,14 @@ jobs:
           node-version: '24'
           cache: npm
       - run: npm ci && npm run build
+      - name: Install real-browser and gateway fixtures
+        run: |
+          npx playwright install --with-deps chromium
+          docker build -f deploy/Dockerfile.nginx -t bank-parity-nginx:local .
       - name: Install Python test dependencies in an isolated environment
         run: |
           python3 -m venv .venv-parity
-          .venv-parity/bin/python -m pip install -r requirements.txt
+          .venv-parity/bin/python -m pip install -r tests/parity/requirements.txt
       - name: Compile the Rust server
         if: matrix.backend == 'rust'
         run: |

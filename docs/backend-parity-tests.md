@@ -13,9 +13,16 @@ Rust's internal tests remain useful too; neither suite replaces the other.
 
 ## Run
 
-Use Python 3.12+, Node.js 24+, and a **local disposable PostgreSQL server** whose
-test role can create databases. Install `requirements.txt` in an isolated virtual
+Use Python 3.12+, Node.js 24+, Docker on the same host, and a **local disposable PostgreSQL server** whose
+test role can create databases. Install `tests/parity/requirements.txt` in an isolated virtual
 environment. Build frontend assets once with `npm ci` and `npm run build`.
+Install the matching browser with `npx playwright install --with-deps chromium`
+and build the local gateway with
+`docker build -f deploy/Dockerfile.nginx -t bank-parity-nginx:local .`.
+On Windows an installed Edge can instead be selected with `PLAYWRIGHT_CHANNEL=msedge`.
+Run the runner on the Docker host, not inside another container: Linux gateway
+fixtures use host networking with loopback listeners; Docker Desktop publishes
+only loopback ports. Remote Docker contexts are rejected.
 
 ```bash
 python scripts/run-backend-parity.py --backend python \
@@ -34,8 +41,10 @@ selects one module. The runner exits nonzero for failures, errors, skipped tests
 or an empty suite. Ordinary legacy test discovery skips these process tests;
 the explicit parity runner is required to provision their isolated environment.
 
-The runner creates a new `bank_parity_<random UUID>` database and a unique owner
-for each test. It retains synthetic databases after completion; it never clears
+The runner creates a new `bank_parity_<random UUID>` database per invocation and a
+unique owner for each test. Scheduler cases each provision a separate database
+because automatic synchronization discovers all tenants, not only the active
+HTTP owner. It retains synthetic databases after completion; it never clears
 an existing database. Only loopback/local Docker database targets are accepted;
 URL query overrides are rejected. Bank requests use a loopback fake provider and
 generated test keys, not bank accounts or production credentials. Child processes
@@ -57,9 +66,9 @@ cannot inherit external HTTP proxies; the provider checks the exact fixture acco
   allows real Secure-cookie handling without changing either server.
 
 These are behavior/contract tests, **not a percentage of all functionality**.
-They do not yet replace the legacy concurrent-snapshot, scheduler lease, schema
-migration, complete gateway/MCP network, and full browser suites. Code coverage
-and scenario parity are distinct measures.
+The expanded checks below cover selected concurrency, migration, scheduler,
+gateway/MCP and real-browser scenarios. They do not replace the complete legacy
+or frontend regression suites. Code coverage and scenario parity are distinct measures.
 
 ## Migration gate
 
@@ -114,3 +123,54 @@ the rebuilt Rust server**, with no errors or skips. Rust's 46 tests pass includi
 the PostgreSQL cases; clippy and rustfmt pass. Generated frontend bindings are
 unchanged; TypeScript checking and all 161 frontend tests pass. These are local
 results, not a production deployment or a claim of complete functional coverage.
+
+## Expanded capability evidence
+
+The following are shared executable contracts, not separately rewritten Rust
+tests. The browser case invokes the same Playwright workflow for either backend;
+its Python fixture owns the isolated database, server and synthetic issuer.
+
+| Legacy capability | Shared executable evidence | Explicit boundary |
+| --- | --- | --- |
+| Consistent forecast during writes | `test_persistence.py`: lock-observed snapshot while splits and balance change | Does not cover every report/query |
+| Unique planning links and month initialization | `test_persistence.py`: competing requests held at SQL barriers | Not all concurrent manual imports |
+| Additive schema upgrade and restart | `test_persistence.py`: five absent legacy columns, preserved balances/splits/links, two restarts | Not a complete historical database migration |
+| Durable scheduler claim | `test_scheduler.py`: two workers observed waiting on one SQL claim barrier, one provider call | Not process death halfway through an import |
+| Cooldown, retry and tenant failure isolation | `test_scheduler.py`: restart and due timestamp fixtures, later-tenant witness | Startup cycles; not the live 60-second polling timer |
+| OAuth-protected MCP and web API | `test_mcp_network.py`: production nginx configuration, initialize/list/call, same signed token for web and MCP | Synthetic local issuer, not real Passi certificate UI |
+| Invalid access and tenant isolation | `test_mcp_network.py`: missing/expired/bad signature/issuer/audience/scope/allowlist; two owners' reads and writes | Does not exhaust all MCP session attacks |
+| Existing numeric MCP money arguments | `test_mcp_network.py`: category create/update and split numeric/string inputs | Exact numeric precision also guarded by Rust tests |
+| Real browser workflow | `test_browser.py` + `browser-flow.mjs`: login, account rename, daily category/rule, transaction search, linked plan, reload/chart preference | One workflow; not every dialog, date or visual state |
+
+Review strengthened the concurrency tests from merely overlapping client calls
+to observed PostgreSQL waiters. The expanded tests found and guard three
+compatibility defects: absent category columns during Rust upgrades, numeric MCP
+money inputs rejected by Rust, and the TypeScript decoder rejecting Python's
+numeric display amount. The decoder normalizes that explicitly typed old wire
+format; exact monetary strings remain validated and are used for arithmetic.
+Gateway verification also found duplicate `X-Content-Type-Options`; the gateway
+now owns this header once.
+
+All fixtures remain local. Generated databases, gateway containers/configs and
+keys are retained after tests; only owned test processes/containers are stopped.
+CI installs the browser and builds the gateway fixture before running both
+backend jobs. The existing mock-based browser regression remains a separate gate.
+
+One separately probed wire-format edge remains: with `serde_json` arbitrary
+precision enabled, Rust's JSON parser canonicalizes
+`{"$serde_json::private::Number":"42.5"}` into a number before the MCP DTO is
+decoded. A local gateway probe confirmed it becomes budget `42.50`, while an
+ordinary object is rejected. This is an extra accepted representation, not an
+authorization bypass; strict rejection would require validation before the
+parser canonicalizes the input. It is not covered by the passing parity cases
+and must not be described as exact request-schema parity.
+
+Final expanded local verification, 2026-12-02: **39/39 shared tests pass on Python
+and 39/39 on Rust**, no failures/errors/skips (13 new cases beyond the baseline).
+Reports: `.security-reports/parity-expanded-python.json` and
+`.security-reports/parity-expanded-rust.json`. Both include the isolated scheduler
+fixture; the first combined Python run exposed its earlier shared-database leak.
+Also passed: 49 Rust tests including PostgreSQL, clippy, rustfmt, unchanged
+generated bindings, TypeScript checking, 162 frontend tests and the existing
+browser regression (70 layouts). CI configuration is updated; this is local
+evidence, not a completed GitHub Actions run or production deployment.

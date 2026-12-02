@@ -8,7 +8,8 @@ import ssl
 import tempfile
 from threading import Thread
 import time
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, urlencode, urlsplit
+from uuid import uuid4
 
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
@@ -35,7 +36,7 @@ class LocalServer:
 
 
 class FakeIdentity(LocalServer):
-    def __init__(self, owner):
+    def __init__(self, owner, auto_authorize=False):
         self.owner = owner
         self.codes = {}
         self.token_requests = []
@@ -58,6 +59,20 @@ class FakeIdentity(LocalServer):
                 self.wfile.write(body)
 
             def do_GET(self):
+                parsed = urlsplit(self.path)
+                if auto_authorize and parsed.path == '/authorize':
+                    query = parse_qs(parsed.query)
+                    redirect = query.get('redirect_uri', [''])[0]
+                    target = urlsplit(redirect)
+                    if target.scheme != 'https' or target.hostname != '127.0.0.1':
+                        self.reply(400, {'error': 'Only synthetic loopback callbacks allowed'})
+                        return
+                    code = uuid4().hex
+                    fixture.codes[code] = {'nonce': query['nonce'][0]}
+                    self.send_response(302)
+                    self.send_header('Location', redirect + '?' + urlencode({'code': code, 'state': query['state'][0]}))
+                    self.end_headers()
+                    return
                 self.reply(200, {"keys": [public]}) if self.path == "/jwks" else self.reply(404, {})
 
             def do_POST(self):
@@ -93,6 +108,9 @@ class FakeIdentity(LocalServer):
 
 class HttpsProxy(LocalServer):
     def __init__(self, backend_port):
+        class BrowserServer(ThreadingHTTPServer):
+            request_queue_size = 128
+
         class Handler(BaseHTTPRequestHandler):
             def do_GET(self):
                 connection = HTTPConnection("127.0.0.1", backend_port, timeout=20)
@@ -100,8 +118,20 @@ class HttpsProxy(LocalServer):
                     headers = {key: value for key, value in self.headers.items()
                                if key.lower() not in {"connection", "accept-encoding"}}
                     headers["X-Forwarded-Proto"] = "https"
-                    connection.request("GET", self.path, headers=headers)
+                    request_body = self.rfile.read(int(self.headers.get('Content-Length', '0')))
+                    connection.request(self.command, self.path, body=request_body, headers=headers)
                     response = connection.getresponse()
+                    if response.getheader('Content-Type', '').startswith('text/event-stream'):
+                        self.send_response(response.status)
+                        self.send_header('Content-Type', 'text/event-stream')
+                        self.end_headers()
+                        try:
+                            while line := response.readline():
+                                self.wfile.write(line)
+                                self.wfile.flush()
+                        except (OSError, TimeoutError):
+                            pass
+                        return
                     body = response.read()
                     self.send_response(response.status)
                     for key, value in response.getheaders():
@@ -109,9 +139,16 @@ class HttpsProxy(LocalServer):
                             self.send_header(key, value)
                     self.send_header("Content-Length", str(len(body)))
                     self.end_headers()
-                    self.wfile.write(body)
+                    try:
+                        self.wfile.write(body)
+                    except ConnectionError:
+                        pass  # Browser navigation can cancel an in-flight response.
                 finally:
                     connection.close()
+
+            do_POST = do_GET
+            do_PATCH = do_GET
+            do_PUT = do_GET
 
             def log_message(self, *_args):
                 pass
@@ -129,7 +166,7 @@ class HttpsProxy(LocalServer):
         cert_path = retained_file(cert.public_bytes(serialization.Encoding.PEM), ".crt")
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         context.load_cert_chain(cert_path, key_path)
-        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.server = BrowserServer(("127.0.0.1", 0), Handler)
         self.server.socket = context.wrap_socket(self.server.socket, server_side=True)
         self.url = f"https://127.0.0.1:{self.server.server_port}"
         self.start()

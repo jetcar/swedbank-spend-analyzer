@@ -18,6 +18,16 @@ test('DTOs reject missing fields, wrong flags and unknown enum variants', () => 
   expect(planSchema.safeParse({ totals: [] }).success).toBe(false);
 });
 
+test('legacy numeric display amounts normalize without replacing exact money', () => {
+  const parsed = transactionSchema.parse(transactionDto({ amount: 12.5, amount_exact: '12.50' }));
+  expect(parsed.amount).toBe('12.5');
+  expect(parsed.amount_exact).toBe('12.50');
+  for (const amount of [true, {}, Infinity, NaN, 1.234, 1e21]) {
+    expect(transactionSchema.safeParse(transactionDto({ amount })).success).toBe(false);
+  }
+  expect(transactionSchema.safeParse(transactionDto({ amount_exact: 12.5 })).success).toBe(false);
+});
+
 test('nullable bank fields are explicit and unknown provider data does not enter UI state', () => {
   const parsed = transactionSchema.parse({ ...transactionDto(), description: null, unexpected: { nested: true } });
   expect(parsed.description).toBeNull();

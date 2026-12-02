@@ -1,5 +1,13 @@
 # Implementation Plan: Monthly Categories
 
+## Expanded parity verification — 2026-12-02
+
+Contract: `SPEC-parity-expansion.md`. Independent slices: concurrent persistence
+and migrations; multi-process scheduler; MCP through local gateway; browser
+workflows on real HTTP servers. Run each on Python and Rust, review independently,
+then integrate verified commands into CI and record a capability coverage matrix.
+Only synthetic local databases and providers; no deployment or real account data.
+
 ## Monthly plan forecast — 2026-11-11
 
 Approved contract: `SPEC-month-forecast.md`. Categories remain recurring plans;

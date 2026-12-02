@@ -19,7 +19,6 @@ use rmcp::{
 use rust_decimal::Decimal;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
-use std::str::FromStr;
 use tower::ServiceExt;
 
 #[derive(Clone)]
@@ -36,9 +35,38 @@ fn output<T: Serialize>(value: &T) -> Result<CallToolResult, ErrorData> {
         serde_json::to_string(value).map_err(|_| failure())?,
     )]))
 }
-fn money(value: &str) -> Result<Decimal, ErrorData> {
-    Decimal::from_str(value)
-        .map_err(|_| ErrorData::invalid_params("Money must be a decimal string", None))
+// Number retains the original decimal digits with serde_json/arbitrary_precision.
+// https://docs.rs/serde_json/latest/serde_json/struct.Number.html
+#[derive(Deserialize, JsonSchema)]
+#[serde(untagged)]
+enum MoneyWire {
+    Text(String),
+    Number(#[schemars(with = "f64")] serde_json::Number),
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(try_from = "MoneyWire")]
+#[schemars(with = "MoneyWire")]
+struct McpMoney(Decimal);
+
+impl TryFrom<MoneyWire> for McpMoney {
+    type Error = rust_decimal::Error;
+
+    fn try_from(value: MoneyWire) -> Result<Self, Self::Error> {
+        let text = match value {
+            MoneyWire::Text(value) => value,
+            MoneyWire::Number(value) => value.to_string(),
+        };
+        let value = if let Some((base, _)) = text.split_once(['e', 'E']) {
+            // from_scientific uses a rounding mantissa parser. Reject excess
+            // precision first instead of silently rounding incoming money.
+            Decimal::from_str_exact(base)?;
+            Decimal::from_scientific(&text)?
+        } else {
+            Decimal::from_str_exact(&text)?
+        };
+        Ok(Self(value))
+    }
 }
 impl FinanceMcp {
     fn new(api: Router, public_url: String) -> Self {
@@ -145,14 +173,14 @@ struct CreateArgs {
     name: String,
     month: String,
     icon: Option<String>,
-    budget: Option<String>,
+    budget: Option<McpMoney>,
     budget_period: Option<Period>,
 }
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct UpdateArgs {
     category_id: i32,
-    budget: Option<String>,
+    budget: Option<McpMoney>,
     budget_period: Option<Period>,
     enabled: Option<bool>,
     icon: Option<String>,
@@ -168,7 +196,7 @@ struct AssignArgs {
 #[serde(deny_unknown_fields)]
 struct Allocation {
     category_id: i32,
-    amount: String,
+    amount: McpMoney,
 }
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -318,7 +346,7 @@ impl FinanceMcp {
             .await
     }
     #[tool(
-        description = "Create a category. Budget is a decimal string; negative values mean income."
+        description = "Create a category. Budget is a decimal string or number; negative values mean income."
     )]
     async fn create_category(
         &self,
@@ -329,7 +357,7 @@ impl FinanceMcp {
             name: args.name,
             month: args.month,
             icon: args.icon.unwrap_or_else(|| "🏷️".into()),
-            budget: money(args.budget.as_deref().unwrap_or("0"))?,
+            budget: args.budget.map(|value| value.0).unwrap_or_default(),
             budget_period: args.budget_period.map(Into::into).unwrap_or_default(),
         };
         output(
@@ -347,7 +375,7 @@ impl FinanceMcp {
         Parameters(args): Parameters<UpdateArgs>,
     ) -> Result<CallToolResult, ErrorData> {
         let body = CategorySettings {
-            budget: args.budget.as_deref().map(money).transpose()?,
+            budget: args.budget.map(|value| value.0),
             budget_period: args.budget_period.map(Into::into),
             enabled: args.enabled,
             icon: args.icon,
@@ -418,7 +446,7 @@ impl FinanceMcp {
         )
     }
     #[tool(
-        description = "Split expense into categories. Decimal-string amounts must sum to original amount."
+        description = "Split expense into categories. Decimal-string or numeric amounts must sum to original amount."
     )]
     async fn split_expense(
         &self,
@@ -428,13 +456,11 @@ impl FinanceMcp {
         let splits = args
             .splits
             .into_iter()
-            .map(|s| {
-                Ok(SplitLine {
-                    category_id: s.category_id,
-                    amount: money(&s.amount)?,
-                })
+            .map(|s| SplitLine {
+                category_id: s.category_id,
+                amount: s.amount.0,
             })
-            .collect::<Result<Vec<_>, ErrorData>>()?;
+            .collect();
         output(
             &self
                 .call::<SplitAssignmentDto, _>(
@@ -504,4 +530,73 @@ pub fn router(state: AppState, api: Router) -> Router<AppState> {
     Router::new()
         .nest_service("/mcp", service)
         .route_layer(middleware::from_fn_with_state(state, auth::protect_mcp))
+}
+
+#[cfg(test)]
+mod money_tests {
+    use super::*;
+    use std::str::FromStr;
+
+    #[test]
+    fn numeric_and_string_money_keep_decimal_precision() {
+        for (input, expected) in [
+            ("42.5", "42.5"),
+            ("42", "42"),
+            ("\"19.25\"", "19.25"),
+            ("-1.25e2", "-125"),
+            ("9007199254740991.23", "9007199254740991.23"),
+            (
+                "0.1234567890123456789012345678",
+                "0.1234567890123456789012345678",
+            ),
+        ] {
+            let amount: McpMoney = serde_json::from_str(input).unwrap();
+            assert_eq!(amount.0, Decimal::from_str(expected).unwrap());
+        }
+        for input in [
+            "true",
+            "null",
+            "{}",
+            "[]",
+            "\"NaN\"",
+            "\"Infinity\"",
+            "1e100",
+            "0.12345678901234567890123456789",
+            "0.12345678901234567890123456789e0",
+        ] {
+            assert!(serde_json::from_str::<McpMoney>(input).is_err(), "{input}");
+        }
+    }
+
+    #[test]
+    fn all_money_tool_fields_accept_numbers_and_strings() {
+        for amount in ["19.25", "\"19.25\""] {
+            let created: CreateArgs = serde_json::from_str(&format!(
+                r#"{{"name":"Food","month":"2098-06","budget":{amount}}}"#
+            ))
+            .unwrap();
+            let updated: UpdateArgs =
+                serde_json::from_str(&format!(r#"{{"category_id":1,"budget":{amount}}}"#)).unwrap();
+            let split: SplitArgs = serde_json::from_str(&format!(
+                r#"{{"expense_id":1,"splits":[{{"category_id":1,"amount":{amount}}}]}}"#
+            ))
+            .unwrap();
+            let expected = Decimal::from_str("19.25").unwrap();
+            assert_eq!(created.budget.unwrap().0, expected);
+            assert_eq!(updated.budget.unwrap().0, expected);
+            assert_eq!(split.splits[0].amount.0, expected);
+        }
+    }
+
+    #[test]
+    fn rmcp_argument_value_roundtrip_keeps_large_numeric_cents() {
+        // rmcp first decodes tool arguments into its JSON object, then Parameters
+        // deserializes that object into the concrete tool DTO.
+        let call: rmcp::model::CallToolRequestParams = serde_json::from_str(
+            r#"{"name":"create_category","arguments":{"name":"Exact","month":"2098-06","budget":9007199254740991.23}}"#,
+        ).unwrap();
+        let args: CreateArgs =
+            serde_json::from_value(serde_json::Value::Object(call.arguments.unwrap())).unwrap();
+        assert_eq!(args.budget.unwrap().0.to_string(), "9007199254740991.23");
+    }
 }

@@ -1,3 +1,16 @@
+## Expanded parity verification — 2026-12-02
+
+- [x] Persistence: deterministic concurrent scenarios and legacy upgrade preservation on both backends.
+- [x] Scheduler: durable multi-process claims, failure isolation and restart/retry on both backends.
+- [x] MCP: local gateway, signed access, real tool calls and tenant isolation on both backends.
+- [x] Browser: same real-backend workflows on both backends.
+- [x] Independent review, combined runs, CI gate and capability evidence matrix.
+
+Verified locally: shared Python 39/39 and Rust 39/39; Rust internal tests 49/49;
+frontend 162/162, typecheck, browser regression, clippy and rustfmt. Known coverage
+limits and the special MCP numeric-object wire representation are recorded in
+`docs/backend-parity-tests.md`. No deployment or remote CI run is claimed.
+
 ## Monthly plan forecast — 2026-11-11
 - [x] Category payment settings, one-off API and current-month closing forecast.
 - [x] Plan view, Overview summary, translations and accessible mobile controls.

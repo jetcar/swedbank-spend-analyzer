@@ -34,7 +34,9 @@ class ParityCase(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.owner = f'parity-{uuid4().hex}@example.test'
         self.schema = 'tenant_' + sha256(self.owner.encode()).hexdigest()[:24]
-        self.database_url = os.environ['PARITY_DATABASE_URL']
+        # A global scheduler discovers every tenant; its fixture may provision a
+        # separate database. Both paths pass the same safety validation below.
+        self.database_url = getattr(self, 'database_url', os.environ['PARITY_DATABASE_URL'])
         # The runner creates this database; refuse to use ordinary app databases.
         from urllib.parse import urlsplit
         target = urlsplit(self.database_url)

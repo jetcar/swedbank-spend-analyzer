@@ -44,7 +44,9 @@ export const transactionSchema = z.object({
   category_details: categoryDetailsSchema.nullable(), splits: z.array(splitSchema),
   date: z.string().nullable(), date_kind: z.enum(['booking', 'transaction', 'value']).nullable(),
   booking_date: z.string().nullable(), transaction_date: z.string().nullable(), value_date: z.string().nullable(),
-  planning_month: z.string().nullable(), amount: moneySchema.nullable(), amount_exact: moneySchema.nullable(),
+  // Legacy Python emits a numeric display amount; normalize it at the boundary.
+  // Calculations use amount_exact, which remains a validated decimal string.
+  planning_month: z.string().nullable(), amount: z.union([moneySchema, z.number().finite().transform(String).pipe(moneySchema)]).nullable(), amount_exact: moneySchema.nullable(),
   currency: z.string().nullable(), direction: directionSchema.nullable(),
   counterparty_name: z.string().nullable(), description: z.string().nullable(),
   category: z.string().nullable(), excluded_from_statistics: z.boolean(),
