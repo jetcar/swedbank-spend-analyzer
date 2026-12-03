@@ -1,0 +1,18 @@
+[Unit]
+Description=Restore installed Finance stack after host or Docker restart
+After=docker.service network-online.target
+Wants=docker.service network-online.target
+PartOf=docker.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/finance-start
+TimeoutStartSec=900
+Restart=on-failure
+RestartSec=30
+# No ExecStop: stopping this unit must not delete containers or volumes.
+
+[Install]
+WantedBy=multi-user.target docker.service

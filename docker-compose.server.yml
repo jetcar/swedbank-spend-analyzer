@@ -39,8 +39,6 @@ services:
       timeout: 5s
       retries: 5
     depends_on:
-      postgres:
-        condition: service_healthy
       bank-egress:
         condition: service_started
 
@@ -82,47 +80,8 @@ services:
     depends_on:
       app:
         condition: service_healthy
-      postgres:
-        condition: service_healthy
       bank-egress:
         condition: service_started
-
-  postgres:
-    logging: *cloud-logging
-    image: ${POSTGRES_IMAGE:-jetcar/bank-postgres:latest}
-    command:
-      - postgres
-      - -c
-      - logging_collector=on
-      - -c
-      - log_destination=jsonlog
-      - -c
-      - log_directory=finance-logs
-      - -c
-      - log_filename=postgresql-%H.log
-      - -c
-      - log_rotation_age=1h
-      - -c
-      - log_rotation_size=0
-      - -c
-      - log_truncate_on_rotation=on
-    restart: unless-stopped
-    mem_limit: 512m
-    environment:
-      POSTGRES_DB: ${POSTGRES_DB:-finance}
-      POSTGRES_USER: ${POSTGRES_USER:-finance}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env.server}
-    networks: [private]
-    dns: [127.0.0.1]
-    dns_opt: ["timeout:1", "attempts:1"]
-    security_opt: ["no-new-privileges:true"]
-    volumes:
-      - postgres_data:/var/lib/postgresql/data
-    healthcheck:
-      test: [CMD-SHELL, "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
-      interval: 5s
-      timeout: 5s
-      retries: 10
 
   gateway:
     logging: *cloud-logging
@@ -164,11 +123,9 @@ services:
 
 networks:
   private:
-    internal: true
+    external: true
+    name: ${FINANCE_PRIVATE_NETWORK:-finance_private}
   internet: {}
   proxy:
     external: true
     name: ${PROXY_NETWORK:-passi_haproxy_net}
-
-volumes:
-  postgres_data:

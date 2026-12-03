@@ -23,7 +23,7 @@ jobs:
     timeout-minutes: 30
     services:
       postgres:
-        image: postgres:18-alpine
+        image: postgres:15.20-trixie
         env:
           POSTGRES_DB: finance_test
           POSTGRES_USER: finance
@@ -70,8 +70,9 @@ jobs:
             sh -c 'cp -r /source/app /source/tests /source/scripts /source/package.json /source/package-lock.json /source/tsconfig.json . && mkdir backend && cp -r /source/backend/bindings backend/ && npm ci && npm run test:browser'
       - name: Check deployment scripts
         run: |
-          bash -n deploy/finance-deploy.sh deploy/finance-deploy-ssh.sh
-          shellcheck deploy/finance-deploy.sh deploy/finance-deploy-ssh.sh
+          bash -n deploy/finance-deploy.sh deploy/finance-deploy-ssh.sh deploy/finance-start.sh
+          shellcheck deploy/finance-deploy.sh deploy/finance-deploy-ssh.sh deploy/finance-start.sh
+          python3 -m unittest discover -s tests -p test_finance_recovery.py
 
   parity:
     name: Python behavior tests (${{ matrix.backend }})
@@ -83,7 +84,7 @@ jobs:
         backend: [python, rust]
     services:
       postgres:
-        image: postgres:18-alpine
+        image: postgres:15.20-trixie
         env:
           POSTGRES_DB: postgres
           POSTGRES_USER: finance
@@ -131,9 +132,24 @@ jobs:
           include-hidden-files: true
           if-no-files-found: warn
 
+  shared-database:
+    # Historical required-check name in master protection. No database image is built.
+    name: Build and publish bank-postgres
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Validate shared database deployment guards
+        run: |
+          bash -n deploy/finance-deploy.sh deploy/finance-start.sh
+          shellcheck deploy/finance-deploy.sh deploy/finance-start.sh
+          python3 -m unittest discover -s tests -p test_finance_recovery.py
+
   images:
     name: Build and publish bank-${{ matrix.name }}
-    needs: [test, parity]
+    needs: [test, parity, shared-database]
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     strategy:
@@ -145,8 +161,6 @@ jobs:
             file: Dockerfile
           - name: nginx
             file: deploy/Dockerfile.nginx
-          - name: postgres
-            file: deploy/Dockerfile.postgres
     env:
       PUBLISH: ${{ github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master') }}
     steps:
@@ -202,7 +216,6 @@ jobs:
           case "$COMPONENT" in
             app) docker run --rm "$IMAGE" passi-finance --version ;;
             nginx) docker run --rm "$IMAGE" nginx -t ;;
-            postgres) docker run --rm "$IMAGE" postgres --version ;;
           esac
 
       - name: Check Rust runtime, frontend caching and OAuth boundaries
@@ -215,7 +228,7 @@ jobs:
           docker network create "$network"
           docker run -d --name "$database" --network "$network" \
             -e POSTGRES_DB=finance -e POSTGRES_USER=finance -e POSTGRES_PASSWORD=test-only-password \
-            postgres:18-alpine
+            postgres:15.20-trixie
           for attempt in {1..30}; do
             docker exec "$database" pg_isready -U finance -d finance && break
             [[ $attempt == 30 ]] && exit 1
@@ -266,6 +279,9 @@ jobs:
     timeout-minutes: 20
     environment: finance-production
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Deploy the published commit
         env:
           SSH_PRIVATE_KEY: ${{ secrets.FINANCE_SSH_KEY }}
@@ -282,6 +298,10 @@ jobs:
           trap 'rm -f "$key"' EXIT
           printf '%s\n' "$SSH_PRIVATE_KEY" > "$key"
           printf '%s\n' "$SSH_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
+          deployer_hash=$(sha256sum deploy/finance-deploy.sh)
+          ssh -i "$key" -o BatchMode=yes -o IdentitiesOnly=yes \
+            -o StrictHostKeyChecking=yes -o ConnectTimeout=15 \
+            "$DEPLOY_USER@$DEPLOY_HOST" "check-deployer ${deployer_hash%% *}"
           printf '%s\n' "$GH_READ_TOKEN" | ssh -i "$key" -o BatchMode=yes -o IdentitiesOnly=yes \
             -o StrictHostKeyChecking=yes -o ConnectTimeout=15 \
             -o ServerAliveInterval=20 -o ServerAliveCountMax=6 \

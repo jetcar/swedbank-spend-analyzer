@@ -68,7 +68,7 @@ class MCPIngressSecurityTest(unittest.TestCase):
 
     def test_production_mcp_uses_oauth_without_static_credentials(self):
         compose = Path("docker-compose.server.yml").read_text(encoding="utf-8")
-        mcp_service = compose.split("\n  mcp:\n", 1)[1].split("\n  postgres:\n", 1)[0]
+        mcp_service = compose.split("\n  mcp:\n", 1)[1].split("\n  gateway:\n", 1)[0]
         self.assertIn('MCP_OAUTH_ENABLED: "1"', mcp_service)
         self.assertIn("PASSI_RESOURCE:", mcp_service)
         self.assertIn("PASSI_ALLOWED_EMAILS:", mcp_service)
@@ -77,7 +77,7 @@ class MCPIngressSecurityTest(unittest.TestCase):
 
     def test_production_mcp_and_app_remain_on_the_private_network(self):
         compose = Path("docker-compose.server.yml").read_text(encoding="utf-8")
-        mcp_service = compose.split("\n  mcp:\n", 1)[1].split("\n  postgres:\n", 1)[0]
+        mcp_service = compose.split("\n  mcp:\n", 1)[1].split("\n  gateway:\n", 1)[0]
         app_service = compose.split("\n  app:\n", 1)[1].split("\n  mcp:\n", 1)[0]
         self.assertIn("networks: [private]", mcp_service)
         self.assertIn("networks: [private]", app_service)
