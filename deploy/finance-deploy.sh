@@ -100,6 +100,10 @@ if [[ $current_revision != "$revision" ]]; then
 fi
 
 compose() { docker compose --env-file .env.server -f docker-compose.server.yml "$@"; }
+# The host can be left with the finance stack stopped after maintenance or a host
+# restart. Start only the existing database first, using its current image and
+# configuration, so the backup below can run before replacing any deployment files.
+compose up -d --wait --wait-timeout 120 postgres
 # Expand database variables inside the PostgreSQL container.
 # shellcheck disable=SC2016
 compose exec -T postgres sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc' > "$stage/database.dump"
