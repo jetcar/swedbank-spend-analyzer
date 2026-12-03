@@ -47,7 +47,7 @@ export function createTransactionsView({ state, fetchJson, reload, openSplit }: 
   function renderTransactions() {
     const rows = filterTransactions(state.transactions,{search:$<HTMLInputElement>('#transaction-search').value.trim(),account:$<HTMLSelectElement>('#account-filter').value,category:$<HTMLSelectElement>('#category-filter').value,direction:$<HTMLSelectElement>('#direction-filter').value});
     $('#transaction-count').textContent = transactionCount(rows.length);
-    $('#transaction-total').innerHTML = currencyTotals(rows, row => {
+    $('#transaction-total').innerHTML = currencyTotals(rows.filter(row => !row.excluded_from_statistics), row => {
       const amount = String(row.amount_exact ?? row.amount ?? 0).replace(/^-/, '');
       return row.direction === 'CRDT' ? amount : `-${amount}`;
     }).map(total => `<span>${escapeHtml(money(total.amount, total.currency))}</span>`).join('') || '—';

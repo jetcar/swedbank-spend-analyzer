@@ -98,12 +98,15 @@ class BankingParityTest(ParityCase):
 
     async def test_failed_second_page_preserves_last_success_and_committed_first_page(self):
         self.assertIsNone((await self.request("GET", "/api/sync"))["last_success_at"])
-        before = datetime.now(timezone.utc)
+        # Python timestamps on the host; Rust timestamps in PostgreSQL. Docker's
+        # clock can differ from the host, so bound both without a fixed tolerance.
+        before = min(datetime.now(timezone.utc), await self.db.fetchval("SELECT clock_timestamp()"))
         await self.import_pages([booked_transfer("initial", "10.00")])
         saved = (await self.request("GET", "/api/sync"))["last_success_at"]
         self.assertIsNotNone(saved)
         self.assertGreaterEqual(datetime.fromisoformat(saved), before)
-        self.assertLessEqual(datetime.fromisoformat(saved), datetime.now(timezone.utc))
+        after = max(datetime.now(timezone.utc), await self.db.fetchval("SELECT clock_timestamp()"))
+        self.assertLessEqual(datetime.fromisoformat(saved), after)
         self.bank.pages = [[booked_transfer("committed-page", "20.00")], [booked_transfer("failed-page", "30.00")]]
         self.bank.fail_page = 1
         await self.request("POST", "/api/sync", status=502)
