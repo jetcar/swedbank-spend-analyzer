@@ -16,7 +16,7 @@ chrono = { version = "0.4", features = ["serde"] }
 chrono-tz = "0.10"
 sha2 = "0.10"
 hmac = "0.12"
-jsonwebtoken = "9"
+jsonwebtoken = "10"
 tower-http = { version = "0.6", features = ["fs", "trace", "cors", "set-header"] }
 tower = { version = "0.5", features = ["util"] }
 ts-rs = { version = "12", features = ["chrono-impl", "no-serde-warnings"] }
