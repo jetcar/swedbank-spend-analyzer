@@ -70,8 +70,9 @@ jobs:
             sh -c 'cp -r /source/app /source/tests /source/scripts /source/package.json /source/package-lock.json /source/tsconfig.json . && mkdir backend && cp -r /source/backend/bindings backend/ && npm ci && npm run test:browser'
       - name: Check deployment scripts
         run: |
-          bash -n deploy/finance-deploy.sh deploy/finance-deploy-ssh.sh
-          shellcheck deploy/finance-deploy.sh deploy/finance-deploy-ssh.sh
+          bash -n deploy/finance-deploy.sh deploy/finance-deploy-ssh.sh deploy/finance-start.sh
+          shellcheck deploy/finance-deploy.sh deploy/finance-deploy-ssh.sh deploy/finance-start.sh
+          python3 -m unittest discover -s tests -p test_finance_recovery.py
 
   parity:
     name: Python behavior tests (${{ matrix.backend }})
@@ -266,6 +267,9 @@ jobs:
     timeout-minutes: 20
     environment: finance-production
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Deploy the published commit
         env:
           SSH_PRIVATE_KEY: ${{ secrets.FINANCE_SSH_KEY }}
@@ -282,6 +286,10 @@ jobs:
           trap 'rm -f "$key"' EXIT
           printf '%s\n' "$SSH_PRIVATE_KEY" > "$key"
           printf '%s\n' "$SSH_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
+          deployer_hash=$(sha256sum deploy/finance-deploy.sh)
+          ssh -i "$key" -o BatchMode=yes -o IdentitiesOnly=yes \
+            -o StrictHostKeyChecking=yes -o ConnectTimeout=15 \
+            "$DEPLOY_USER@$DEPLOY_HOST" "check-deployer ${deployer_hash%% *}"
           printf '%s\n' "$GH_READ_TOKEN" | ssh -i "$key" -o BatchMode=yes -o IdentitiesOnly=yes \
             -o StrictHostKeyChecking=yes -o ConnectTimeout=15 \
             -o ServerAliveInterval=20 -o ServerAliveCountMax=6 \
