@@ -752,11 +752,19 @@ pub async fn sync_owner(state: &AppState, owner: &str) -> Result<SyncResultDto> 
     }
     let config = BankConfig::from_env(state, owner)?;
     let token = config.authorize_client(state).await?;
+    // Do not wait while holding a pool connection: concurrent callers must not
+    // consume every connection while one synchronization owns the lock.
     let mut lock = state.pool.begin().await?;
-    sqlx::query("SELECT pg_advisory_xact_lock(hashtext($1))")
+    let acquired: bool = sqlx::query_scalar("SELECT pg_try_advisory_xact_lock(hashtext($1))")
         .bind(format!("bank-sync:{owner}"))
-        .execute(&mut *lock)
+        .fetch_one(&mut *lock)
         .await?;
+    if !acquired {
+        return Err(AppError(
+            StatusCode::CONFLICT,
+            "Synchronization already in progress".into(),
+        ));
+    }
     let mut tx = db::begin(&state.pool, owner).await?;
     let accounts:Vec<SyncAccount>=sqlx::query_as("SELECT a.id,a.bank_account_id,a.currency,a.raw_data FROM accounts a JOIN bank_sessions b ON b.id=a.session_id WHERE b.owner_id=$1 AND a.monitored ORDER BY a.id").bind(owner).fetch_all(&mut *tx).await?;
     tx.commit().await?;

@@ -58,6 +58,7 @@ pub struct Claims {
     pub iss: String,
     pub aud: Audience,
     pub exp: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub nbf: Option<i64>,
     pub iat: i64,
     pub email: String,
