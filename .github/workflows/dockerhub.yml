@@ -66,7 +66,7 @@ jobs:
         # are preinstalled so runner apt-mirror outages cannot block this test.
         run: |
           docker run --rm -v "$PWD:/source:ro" -w /tmp/bank \
-            mcr.microsoft.com/playwright:v1.65.1-noble@sha256:1507cbfc550a63a6b7396791ca4f00df17beb56342d2447b3f106c306f525579 \
+            mcr.microsoft.com/playwright:v1.65.2-noble@sha256:3f936b2fe433744e8e63bb238a2659b9eb1fdd201d7aa65e4c43f2a84726f97c \
             sh -c 'cp -r /source/app /source/tests /source/scripts /source/package.json /source/package-lock.json /source/tsconfig.json . && mkdir backend && cp -r /source/backend/bindings backend/ && npm ci && npm run test:browser'
       - name: Check deployment scripts
         run: |
