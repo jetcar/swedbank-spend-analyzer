@@ -132,9 +132,24 @@ jobs:
           include-hidden-files: true
           if-no-files-found: warn
 
+  shared-database:
+    # Historical required-check name in master protection. No database image is built.
+    name: Build and publish bank-postgres
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Validate shared database deployment guards
+        run: |
+          bash -n deploy/finance-deploy.sh deploy/finance-start.sh
+          shellcheck deploy/finance-deploy.sh deploy/finance-start.sh
+          python3 -m unittest discover -s tests -p test_finance_recovery.py
+
   images:
     name: Build and publish bank-${{ matrix.name }}
-    needs: [test, parity]
+    needs: [test, parity, shared-database]
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     strategy:
