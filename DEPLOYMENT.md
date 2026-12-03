@@ -29,9 +29,31 @@ HAProxy и другие работающие контейнеры при раз�
 
 ## Данные и вход
 
-Создан отдельный том `finance_postgres_data`. Начальная БД пустая, кроме стандартных
-категорий; локальные банковские сессии, операции и демоданные не переносились.
-Перенесены настройки Enable Banking и ключ для подключения банка.
+Finance использует базу `finance` и отдельную роль `finance` в общем контейнере
+`postgres` (PostgreSQL 15). Роль не имеет прав superuser, CREATEDB и CREATEROLE.
+В `pg_hba.conf` доступ роли ограничен базой Finance. Данные прежнего PostgreSQL 16
+переносятся логическим дампом с проверкой восстановления; подробности —
+[ADR-008](docs/decisions/008-shared-postgresql.md).
+
+Сеть `finance_private` внешняя для обоих Compose-проектов и остаётся `internal`.
+Общий PostgreSQL подключён к ней с alias `finance-db`; приложение и MCP не подключаются
+к общей сети других приложений. `DATABASE_URL` указывает на `finance-db:5432/finance`.
+Перед запуском на новом хосте администратор создаёт сеть (`docker network create
+--internal finance_private`) и существующую базу. Деплой не инициализирует пустую БД.
+В Compose общего PostgreSQL необходимо сохранить:
+
+```yaml
+services:
+  database:
+    networks:
+      database_net: {}
+      finance_private:
+        aliases: [finance-db]
+networks:
+  finance_private:
+    external: true
+    name: finance_private
+```
 
 Вход через Passi включён. Клиент должен разрешать redirect URI
 `https://finance.passi.cloud/auth/callback`. Завершить интерактивный вход можно после
@@ -58,16 +80,17 @@ docker compose --env-file .env.server -f docker-compose.server.yml ps
 docker compose --env-file .env.server -f docker-compose.server.yml logs --tail 50 app gateway
 ```
 
-Сервер использует готовые `jetcar/bank-app`, `jetcar/bank-nginx`, `jetcar/bank-postgres`
-из Docker Hub. В серверном Compose нет `build`. Значения `APP_IMAGE`, `NGINX_IMAGE`,
-`POSTGRES_IMAGE` в `.env.server` закреплены по registry digest.
+Сервер использует готовые `jetcar/bank-app`, `jetcar/bank-nginx` из Docker Hub.
+В серверном Compose нет `build` и сервиса PostgreSQL. Значения `APP_IMAGE`,
+`NGINX_IMAGE` в `.env.server` закреплены по registry digest. Общий PostgreSQL
+обновляется независимо; deploy/start Finance его не перезапускают.
 
 ## Логи в Google Cloud
 
-Логи пяти сервисов finance собирает установленный на `mailu1024`
+Логи четырёх сервисов finance собирает установленный на `mailu1024`
 Google Cloud Ops Agent и отправляет в проект `passi-165ca` как структурированный `jsonPayload`.
 Каждая новая запись содержит `labels.application=finance`, `labels.service`
-(`app`, `mcp`, `postgres`, `gateway`, `bank-egress`) и `labels.replica`.
+(`app`, `mcp`, `gateway`, `bank-egress`) и `labels.replica`.
 У Docker-записей также есть `labels.stream`. Время источника становится временем события.
 Путь исходного файла остаётся в `labels."agent.googleapis.com/log_file_path"`
 и позволяет определить контейнер или файл PostgreSQL.
@@ -84,12 +107,10 @@ Google Cloud Ops Agent и отправляет в проект `passi-165ca` к�
 - Nginx access: JSON с `method`, `path`, числовыми `status`, `duration`, `request_id`.
   Open-source Nginx пишет error log текстом; агент разбирает его в поля `message`,
   `process_id`, `thread_id` и `severity`, сохраняя метку сервиса.
-- PostgreSQL: штатный `jsonlog`, одно событие с `message`, `detail`, `context`, `hint`
-  и прочими полями PostgreSQL. Агент читает JSON напрямую из тома `finance_postgres_data`
-  по `/var/lib/docker/volumes/finance_postgres_data/_data/finance-logs/*.json`.
-  Журнал в Google — `finance_postgres`; служебный stdout/stderr запуска остаётся в `docker`.
-  Ротация файлов БД — каждый час, 24 имени с перезаписью через сутки; лимита размера нет.
-  `docker compose logs postgres` показывает только запуск коллектора; рабочие логи смотреть в Google.
+- PostgreSQL: текущие записи идут от общего контейнера `postgres` через существующий
+  сбор Docker-логов. Receiver `finance_postgres` в конфигурации агента сохранён для
+  старого тома и исторических записей; он не является источником новых событий БД.
+  Текущие записи доступны также через `docker logs postgres`.
 
 Агент сначала снимает JSON-обёртку Docker, затем разбирает JSON самого события,
 поэтому в Google нет строки с вложенным JSON вместо полей. Старые текстовые сообщения
@@ -140,7 +161,7 @@ sudo systemctl is-active google-cloud-ops-agent-fluent-bit
 ## Автоматическое обновление
 
 Каждый push в основную ветку **master** запускает `.github/workflows/dockerhub.yml`.
-После успешных тестов, сканирования и публикации всех трёх образов задание
+После успешных тестов, сканирования и публикации обоих образов задание
 `Deploy to mailu1024` подключается к серверу и устанавливает этот коммит.
 Теги `v*` публикуются, но не развёртываются автоматически. Ручной запуск workflow
 на `master` также обновляет сервер. PR не получает доступ к deploy-секрету.
@@ -193,13 +214,15 @@ docker compose --env-file .env.server -f docker-compose.server.yml up -d --no-bu
 ```sh
 umask 077
 mkdir -p backups
-docker compose --env-file .env.server -f docker-compose.server.yml exec -T postgres \
-  pg_dump -U finance -d finance -Fc > "backups/finance-$(date +%Y%m%d-%H%M%S).dump"
+docker exec postgres pg_dump -U postgres -d finance -Fc \
+  > "backups/finance-$(date +%Y%m%d-%H%M%S).dump"
 ```
 
 Остановка без удаления данных: `docker compose --env-file .env.server -f docker-compose.server.yml down`.
-Не использовать `down -v`: он удаляет том БД. Автозапуск контейнеров включён через
-`restart: unless-stopped`. Суммарный лимит памяти новых сервисов — 1280 МиБ.
+Общий PostgreSQL и внешняя сеть при этом остаются работать. Старый том
+`finance_postgres_data` сохраняется для восстановления и не используется приложением.
+Автозапуск контейнеров включён через `restart: unless-stopped`.
+Суммарный лимит памяти сервисов Finance — 768 МиБ, без общего PostgreSQL.
 
 Источники: [сети Compose](https://docs.docker.com/compose/how-tos/networking/),
 [Nginx proxy buffering](https://nginx.org/en/docs/http/ngx_http_proxy_module.html#proxy_buffering),
