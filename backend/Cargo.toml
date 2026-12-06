@@ -33,7 +33,7 @@ rmcp = { version = "3.12", features = ["transport-streamable-http-server"] }
 schemars = "1"
 
 [dev-dependencies]
-rsa = "0.9"
+rsa = "0.10"
 
 [lints.rust]
 unsafe_code = "forbid"
