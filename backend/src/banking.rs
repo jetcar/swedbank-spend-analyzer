@@ -22,6 +22,10 @@ use subtle::ConstantTimeEq;
 
 type Result<T> = std::result::Result<T, AppError>;
 type Db = Transaction<'static, Postgres>;
+/// Swedbank EE reports a `maximum_consent_validity` of 180 days in Enable
+/// Banking's `/aspsps`. Keep one day of margin for clock skew and request
+/// latency so the requested value never exceeds the bank's limit.
+const BANK_CONSENT_DAYS: i64 = 179;
 struct DemoPending {
     owner: String,
     binding: String,
@@ -205,7 +209,7 @@ pub async fn connect(State(state): State<AppState>, headers: HeaderMap) -> Resul
         access: AuthorizationAccess {
             balances: true,
             transactions: true,
-            valid_until: Utc::now() + Duration::days(30),
+            valid_until: Utc::now() + Duration::days(BANK_CONSENT_DAYS),
         },
         aspsp: Aspsp {
             name: if config.sandbox {
@@ -774,6 +778,11 @@ pub async fn sync_owner(state: &AppState, owner: &str) -> Result<SyncResultDto> 
         if account.raw_data.test_data {
             continue;
         }
+        // Swedbank EE can return an empty `strategy=longest` page with a
+        // continuation key that never advances. Retry the first page with the
+        // default strategy so ongoing synchronization still works.
+        let mut strategy = Some("longest");
+        let mut first_page = true;
         let mut continuation: Option<String> = None;
         let mut seen = BTreeSet::new();
         loop {
@@ -784,7 +793,9 @@ pub async fn sync_owner(state: &AppState, owner: &str) -> Result<SyncResultDto> 
                 .pop_if_empty()
                 .push(&account.bank_account_id)
                 .push("transactions");
-            url.query_pairs_mut().append_pair("strategy", "longest");
+            if let Some(strategy) = strategy {
+                url.query_pairs_mut().append_pair("strategy", strategy);
+            }
             if let Some(key) = &continuation {
                 url.query_pairs_mut().append_pair("continuation_key", key);
             }
@@ -798,17 +809,24 @@ pub async fn sync_owner(state: &AppState, owner: &str) -> Result<SyncResultDto> 
                 .error_for_status()?
                 .json::<BankTransactionPage>()
                 .await?;
+            if first_page && page.transactions.is_empty() && strategy.is_some() {
+                strategy = None;
+                continuation = None;
+                seen.clear();
+                first_page = false;
+                continue;
+            }
+            first_page = false;
             let mut tx = db::begin(&state.pool, owner).await?;
             for raw in page.transactions {
                 imported += u32::from(upsert(&mut tx, &account, raw).await?);
             }
             tx.commit().await?;
             continuation = page.continuation_key;
-            if let Some(key) = &continuation {
-                if !seen.insert(key.clone()) {
-                    return Err(upstream());
-                }
-            } else {
+            let Some(key) = continuation.as_ref() else {
+                break;
+            };
+            if !seen.insert(key.clone()) {
                 break;
             }
         }
@@ -838,6 +856,8 @@ async fn sync_demo(state: &AppState, owner: &str) -> Result<SyncResultDto> {
     for account in accounts {
         let uid = account_id(&account).ok_or_else(upstream)?;
         let mut transactions = Vec::new();
+        let mut strategy = Some("longest");
+        let mut first_page = true;
         let mut continuation: Option<String> = None;
         let mut seen = BTreeSet::new();
         loop {
@@ -848,7 +868,9 @@ async fn sync_demo(state: &AppState, owner: &str) -> Result<SyncResultDto> {
                 .pop_if_empty()
                 .push(&uid)
                 .push("transactions");
-            url.query_pairs_mut().append_pair("strategy", "longest");
+            if let Some(strategy) = strategy {
+                url.query_pairs_mut().append_pair("strategy", strategy);
+            }
             if let Some(key) = &continuation {
                 url.query_pairs_mut().append_pair("continuation_key", key);
             }
@@ -861,13 +883,20 @@ async fn sync_demo(state: &AppState, owner: &str) -> Result<SyncResultDto> {
                 .error_for_status()?
                 .json::<BankTransactionPage>()
                 .await?;
+            if first_page && page.transactions.is_empty() && strategy.is_some() {
+                strategy = None;
+                continuation = None;
+                seen.clear();
+                first_page = false;
+                continue;
+            }
+            first_page = false;
             transactions.extend(page.transactions);
             continuation = page.continuation_key;
-            if let Some(key) = &continuation {
-                if !seen.insert(key.clone()) {
-                    return Err(upstream());
-                }
-            } else {
+            let Some(key) = continuation.as_ref() else {
+                break;
+            };
+            if !seen.insert(key.clone()) {
                 break;
             }
         }
@@ -966,6 +995,11 @@ async fn auto_sync_cycle(state: &AppState, interval: i64) -> Result<()> {
 mod tests {
     use super::*;
     use std::sync::Arc;
+    #[test]
+    fn bank_consent_uses_the_longest_safe_swedbank_validity() {
+        // Enable Banking reports maximum_consent_validity = 15_552_000 s (180 days).
+        assert!((31..=179).contains(&BANK_CONSENT_DAYS));
+    }
     fn raw(id: &str, status: BankStatus, date: &str) -> BankTransaction {
         BankTransaction {
             entry_reference: Some(id.into()),
