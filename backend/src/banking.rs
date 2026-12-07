@@ -22,6 +22,10 @@ use subtle::ConstantTimeEq;
 
 type Result<T> = std::result::Result<T, AppError>;
 type Db = Transaction<'static, Postgres>;
+/// Swedbank EE reports a `maximum_consent_validity` of 180 days in Enable
+/// Banking's `/aspsps`. Keep one day of margin for clock skew and request
+/// latency so the requested value never exceeds the bank's limit.
+const BANK_CONSENT_DAYS: i64 = 179;
 struct DemoPending {
     owner: String,
     binding: String,
@@ -205,7 +209,7 @@ pub async fn connect(State(state): State<AppState>, headers: HeaderMap) -> Resul
         access: AuthorizationAccess {
             balances: true,
             transactions: true,
-            valid_until: Utc::now() + Duration::days(30),
+            valid_until: Utc::now() + Duration::days(BANK_CONSENT_DAYS),
         },
         aspsp: Aspsp {
             name: if config.sandbox {
@@ -966,6 +970,11 @@ async fn auto_sync_cycle(state: &AppState, interval: i64) -> Result<()> {
 mod tests {
     use super::*;
     use std::sync::Arc;
+    #[test]
+    fn bank_consent_uses_the_longest_safe_swedbank_validity() {
+        // Enable Banking reports maximum_consent_validity = 15_552_000 s (180 days).
+        assert!((31..=179).contains(&BANK_CONSENT_DAYS));
+    }
     fn raw(id: &str, status: BankStatus, date: &str) -> BankTransaction {
         BankTransaction {
             entry_reference: Some(id.into()),
