@@ -7,7 +7,7 @@ use jsonwebtoken::{
     EncodingKey, Header, encode,
     jwk::{AlgorithmParameters, CommonParameters, Jwk, RSAKeyParameters, RSAKeyType},
 };
-use rsa::{RsaPrivateKey, pkcs8::EncodePrivateKey, traits::PublicKeyParts};
+use rsa::{PrivateKey, pkcs8::EncodePrivateKey, traits::PublicKeyParts};
 use std::{
     collections::BTreeSet,
     sync::{Arc, OnceLock},
@@ -18,7 +18,7 @@ fn keys() -> &'static (String, Jwk) {
     static KEYS: OnceLock<(String, Jwk)> = OnceLock::new();
     KEYS.get_or_init(|| {
         // Generated only in tests; no persistent private-key fixture or production key.
-        let key = RsaPrivateKey::new(&mut OsRng, 2048).unwrap();
+        let key = PrivateKey::new(&mut getrandom::SysRng, 2048).unwrap();
         let pem = key
             .to_pkcs8_pem(rsa::pkcs8::LineEnding::LF)
             .unwrap()
@@ -32,8 +32,8 @@ fn keys() -> &'static (String, Jwk) {
             },
             algorithm: AlgorithmParameters::RSA(RSAKeyParameters {
                 key_type: RSAKeyType::RSA,
-                n: URL_SAFE_NO_PAD.encode(key.n().to_bytes_be()),
-                e: URL_SAFE_NO_PAD.encode(key.e().to_bytes_be()),
+                n: URL_SAFE_NO_PAD.encode(key.n().to_be_bytes_trimmed_vartime()),
+                e: URL_SAFE_NO_PAD.encode(key.e().to_be_bytes_trimmed_vartime()),
             }),
         };
         (pem, jwk)
