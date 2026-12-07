@@ -27,6 +27,8 @@ class FakeBank:
                     status, payload = 404, {"error": "Unknown synthetic endpoint"}
                 elif not self.headers.get("Authorization", "").startswith("Bearer "):
                     status, payload = 401, {"error": "Missing synthetic authentication"}
+                elif query.get("continuation_key") == ["stuck"]:
+                    status, payload = 200, {"transactions": fixture.pages[0]}
                 elif fixture.empty_longest_page and query.get("strategy") == ["longest"]:
                     status, payload = 200, {"transactions": [], "continuation_key": "stuck"}
                 else:

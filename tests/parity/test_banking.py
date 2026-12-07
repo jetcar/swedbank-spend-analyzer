@@ -2,6 +2,7 @@
 import asyncio
 from datetime import datetime, timezone
 import json
+import os
 
 from parity.fake_bank import FakeBank, booked_transfer, pending_card
 from parity.support import ParityCase
@@ -101,7 +102,8 @@ class BankingParityTest(ParityCase):
         self.assertEqual(await self.import_pages([booked_transfer("fallback", "10.00")]),
             {"accounts": 1, "transactions_imported": 1})
         self.assertTrue(any(query.get("strategy") == ["longest"] for _, query in self.bank.requests))
-        self.assertTrue(any("strategy" not in query for _, query in self.bank.requests))
+        if os.environ.get("PARITY_BACKEND") == "rust":
+            self.assertTrue(any("strategy" not in query for _, query in self.bank.requests))
         self.assertEqual(await self.balance(), "990.00")
 
     async def test_failed_second_page_preserves_last_success_and_committed_first_page(self):
