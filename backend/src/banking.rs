@@ -778,6 +778,11 @@ pub async fn sync_owner(state: &AppState, owner: &str) -> Result<SyncResultDto> 
         if account.raw_data.test_data {
             continue;
         }
+        // Swedbank EE can return an empty `strategy=longest` page with a
+        // continuation key that never advances. Retry the first page with the
+        // default strategy so ongoing synchronization still works.
+        let mut strategy = Some("longest");
+        let mut first_page = true;
         let mut continuation: Option<String> = None;
         let mut seen = BTreeSet::new();
         loop {
@@ -788,7 +793,9 @@ pub async fn sync_owner(state: &AppState, owner: &str) -> Result<SyncResultDto> 
                 .pop_if_empty()
                 .push(&account.bank_account_id)
                 .push("transactions");
-            url.query_pairs_mut().append_pair("strategy", "longest");
+            if let Some(strategy) = strategy {
+                url.query_pairs_mut().append_pair("strategy", strategy);
+            }
             if let Some(key) = &continuation {
                 url.query_pairs_mut().append_pair("continuation_key", key);
             }
@@ -802,17 +809,24 @@ pub async fn sync_owner(state: &AppState, owner: &str) -> Result<SyncResultDto> 
                 .error_for_status()?
                 .json::<BankTransactionPage>()
                 .await?;
+            if first_page && page.transactions.is_empty() && strategy.is_some() {
+                strategy = None;
+                continuation = None;
+                seen.clear();
+                first_page = false;
+                continue;
+            }
+            first_page = false;
             let mut tx = db::begin(&state.pool, owner).await?;
             for raw in page.transactions {
                 imported += u32::from(upsert(&mut tx, &account, raw).await?);
             }
             tx.commit().await?;
             continuation = page.continuation_key;
-            if let Some(key) = &continuation {
-                if !seen.insert(key.clone()) {
-                    return Err(upstream());
-                }
-            } else {
+            let Some(key) = continuation.as_ref() else {
+                break;
+            };
+            if !seen.insert(key.clone()) {
                 break;
             }
         }
@@ -842,6 +856,8 @@ async fn sync_demo(state: &AppState, owner: &str) -> Result<SyncResultDto> {
     for account in accounts {
         let uid = account_id(&account).ok_or_else(upstream)?;
         let mut transactions = Vec::new();
+        let mut strategy = Some("longest");
+        let mut first_page = true;
         let mut continuation: Option<String> = None;
         let mut seen = BTreeSet::new();
         loop {
@@ -852,7 +868,9 @@ async fn sync_demo(state: &AppState, owner: &str) -> Result<SyncResultDto> {
                 .pop_if_empty()
                 .push(&uid)
                 .push("transactions");
-            url.query_pairs_mut().append_pair("strategy", "longest");
+            if let Some(strategy) = strategy {
+                url.query_pairs_mut().append_pair("strategy", strategy);
+            }
             if let Some(key) = &continuation {
                 url.query_pairs_mut().append_pair("continuation_key", key);
             }
@@ -865,13 +883,20 @@ async fn sync_demo(state: &AppState, owner: &str) -> Result<SyncResultDto> {
                 .error_for_status()?
                 .json::<BankTransactionPage>()
                 .await?;
+            if first_page && page.transactions.is_empty() && strategy.is_some() {
+                strategy = None;
+                continuation = None;
+                seen.clear();
+                first_page = false;
+                continue;
+            }
+            first_page = false;
             transactions.extend(page.transactions);
             continuation = page.continuation_key;
-            if let Some(key) = &continuation {
-                if !seen.insert(key.clone()) {
-                    return Err(upstream());
-                }
-            } else {
+            let Some(key) = continuation.as_ref() else {
+                break;
+            };
+            if !seen.insert(key.clone()) {
                 break;
             }
         }

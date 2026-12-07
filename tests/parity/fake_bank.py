@@ -14,6 +14,7 @@ class FakeBank:
         self.transaction_path = f'/accounts/{account_uid}/transactions'
         self.pages = [[]]
         self.fail_page = None
+        self.empty_longest_page = False
         self.requests = []
         fixture = self
 
@@ -26,6 +27,8 @@ class FakeBank:
                     status, payload = 404, {"error": "Unknown synthetic endpoint"}
                 elif not self.headers.get("Authorization", "").startswith("Bearer "):
                     status, payload = 401, {"error": "Missing synthetic authentication"}
+                elif fixture.empty_longest_page and query.get("strategy") == ["longest"]:
+                    status, payload = 200, {"transactions": [], "continuation_key": "stuck"}
                 else:
                     page = int(query.get("continuation_key", ["0"])[0])
                     if page == fixture.fail_page:
