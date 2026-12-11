@@ -1,3 +1,7 @@
+# Production ownership
+
+Production manifests and rollout now belong to [passi-infra](https://github.com/jetcar/passi-infra). This repository builds and scans immutable bank-app and bank-nginx images only. Production keeps Compose project finance and the existing shared PostgreSQL server. Runtime secrets remain in /opt/finance; do not run the legacy deploy/start scripts after the infra handoff. The following instructions document the previous deployment and recovery contract for rollback reference.
+
 # Сервер mailu1024
 
 Развёртывание: `/opt/finance`, Compose-проект `finance`, файл `docker-compose.server.yml`.
