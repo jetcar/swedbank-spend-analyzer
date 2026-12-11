@@ -271,38 +271,4 @@ jobs:
             docker push "$tag"
           done <<< "$IMAGE_TAGS"
 
-  deploy:
-    name: Deploy to mailu1024
-    needs: images
-    if: github.ref == 'refs/heads/master' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    environment: finance-production
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Deploy the published commit
-        env:
-          SSH_PRIVATE_KEY: ${{ secrets.FINANCE_SSH_KEY }}
-          SSH_KNOWN_HOSTS: ${{ vars.FINANCE_SSH_KNOWN_HOSTS }}
-          DEPLOY_HOST: ${{ vars.FINANCE_HOST }}
-          DEPLOY_USER: ${{ vars.FINANCE_SSH_USER }}
-          GH_READ_TOKEN: ${{ github.token }}
-        run: |
-          test -n "$SSH_PRIVATE_KEY" && test -n "$SSH_KNOWN_HOSTS"
-          test -n "$DEPLOY_HOST" && test -n "$DEPLOY_USER"
-          umask 077
-          mkdir -p "$HOME/.ssh"
-          key="$HOME/.ssh/finance_deploy"
-          trap 'rm -f "$key"' EXIT
-          printf '%s\n' "$SSH_PRIVATE_KEY" > "$key"
-          printf '%s\n' "$SSH_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
-          deployer_hash=$(sha256sum deploy/finance-deploy.sh)
-          ssh -i "$key" -o BatchMode=yes -o IdentitiesOnly=yes \
-            -o StrictHostKeyChecking=yes -o ConnectTimeout=15 \
-            "$DEPLOY_USER@$DEPLOY_HOST" "check-deployer ${deployer_hash%% *}"
-          printf '%s\n' "$GH_READ_TOKEN" | ssh -i "$key" -o BatchMode=yes -o IdentitiesOnly=yes \
-            -o StrictHostKeyChecking=yes -o ConnectTimeout=15 \
-            -o ServerAliveInterval=20 -o ServerAliveCountMax=6 \
-            "$DEPLOY_USER@$DEPLOY_HOST" "deploy $GITHUB_SHA"
+  # Production rollout is owned by jetcar/passi-infra. This workflow publishes images only.
