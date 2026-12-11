@@ -331,19 +331,23 @@ pub fn can_merge_bank_transactions(first: &BankTransaction, second: &BankTransac
             _ => return false,
         }
     };
-    if !is_card_authorization(pending) && !same_text {
-        return false;
-    }
-    let Some(card) = bank_card(pending) else {
-        return false;
-    };
-    if bank_card(booked).as_ref() != Some(&card) {
+    if let (Some(a), Some(b)) = (bank_card(pending), bank_card(booked))
+        && a != b
+    {
         return false;
     }
     let (Some(early), Some(late)) = (bank_record_date(pending), bank_record_date(booked)) else {
         return false;
     };
-    (0..=21).contains(&(late - early).num_days())
+    let max_days = if bank_text(pending)
+        .to_lowercase()
+        .contains("intressivaba kuni")
+    {
+        45
+    } else {
+        21
+    };
+    (0..=max_days).contains(&(late - early).num_days())
 }
 /// Keep first observation date while enriching its provider identity and status.
 /// Account/category/split linkage lives on the unchanged database row.
@@ -659,5 +663,41 @@ mod tests {
         assert!(merged.card_authorization_merged);
         let other = transaction(BankStatus::Pending, "2026-11-07", "different");
         assert!(!can_merge_bank_transactions(&merged, &other));
+        let mut booked = transaction(BankStatus::Booked, "2026-12-10", "booked-monthly");
+        booked.transaction_date = Some("2026-11-06".into());
+        booked.remittance_information = Some(Remittance::Text(
+            "547025******6630 06.11.26 RAPINA KONSUM".into(),
+        ));
+        assert!(can_merge_bank_transactions(&merged, &booked));
+        let final_merged = merge_bank_transaction(&merged, &booked).unwrap();
+        assert_eq!(final_merged.status, Some(BankStatus::Booked));
+        assert_eq!(
+            bank_record_date(&final_merged),
+            NaiveDate::from_ymd_opt(2026, 11, 6)
+        );
+    }
+    #[test]
+    fn pending_and_booked_merge_without_same_text_and_respect_card_and_cycle() {
+        let mut pending = transaction(BankStatus::Pending, "2026-11-02", "");
+        pending.transaction_id = None;
+        pending.remittance_information = Some(Remittance::Text(
+            "Intressivaba kuni 10.12.2026; 547025******4492 31.10.26 AIRNL".into(),
+        ));
+        let mut booked = transaction(BankStatus::Booked, "2026-12-10", "2026121002057271-1");
+        booked.transaction_date = Some("2026-10-31".into());
+        booked.remittance_information = Some(Remittance::Text(
+            "547025******4492 31.10.26 11.50 USD AIRNL".into(),
+        ));
+        assert!(can_merge_bank_transactions(&pending, &booked));
+        // Different cards on the same account never merge.
+        booked.remittance_information = Some(Remittance::Text(
+            "547025******6630 31.10.26 11.50 USD AIRNL".into(),
+        ));
+        assert!(!can_merge_bank_transactions(&pending, &booked));
+        // Non-card pending and booked on the same account merge by amount/currency/direction.
+        pending.remittance_information = Some(Remittance::Text("Pending transfer".into()));
+        booked.remittance_information = Some(Remittance::Text("Settled transfer".into()));
+        booked.booking_date = Some("2026-11-05".into()).into();
+        assert!(can_merge_bank_transactions(&pending, &booked));
     }
 }
