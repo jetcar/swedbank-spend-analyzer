@@ -36,7 +36,7 @@ export const categorySchema = categoryDetailsSchema.extend({
   monthly_budget: moneySchema, available_budget: moneySchema, enabled: z.boolean(),
   spent: moneySchema, earned: moneySchema, currency: z.string(),
   forecast_mode: forecastModeSchema, payment_status: paymentStatusSchema,
-  use_previous_month_items: z.boolean(),
+  use_previous_month_items: z.boolean().default(false),
   auto_keywords: z.array(z.string()),
 });
 export const previousMonthItemSchema = z.object({
@@ -65,9 +65,9 @@ export const planCategorySchema = categoryDetailsSchema.extend({
   budget: moneySchema, budget_period: budgetPeriodSchema, monthly_budget: moneySchema,
   available_budget: moneySchema, forecast_budget: moneySchema, currency: z.string(),
   forecast_mode: forecastModeSchema, payment_status: paymentStatusSchema,
-  use_previous_month_items: z.boolean(),
+  use_previous_month_items: z.boolean().default(false),
   enabled: z.boolean(), actual: moneySchema, remaining: moneySchema,
-  previous_month_items: z.array(previousMonthItemSchema),
+  previous_month_items: z.array(previousMonthItemSchema).default([]),
 });
 export const planSchema = z.object({
   month: z.string(), is_current_month: z.boolean(), categories: z.array(planCategorySchema), items: z.array(planItemSchema),
