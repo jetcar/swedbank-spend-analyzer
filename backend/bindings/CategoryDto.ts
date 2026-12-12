@@ -3,4 +3,4 @@ import type { BudgetPeriod } from "./BudgetPeriod";
 import type { ForecastMode } from "./ForecastMode";
 import type { PaymentStatus } from "./PaymentStatus";
 
-export type CategoryDto = { id: number, name: string, icon: string, month: string, budget: string, budget_period: BudgetPeriod, monthly_budget: string, available_budget: string, enabled: boolean, spent: string, earned: string, currency: string, forecast_mode: ForecastMode, payment_status: PaymentStatus, auto_keywords: Array<string>, };
+export type CategoryDto = { id: number, name: string, icon: string, month: string, budget: string, budget_period: BudgetPeriod, monthly_budget: string, available_budget: string, enabled: boolean, spent: string, earned: string, currency: string, forecast_mode: ForecastMode, payment_status: PaymentStatus, use_previous_month_items: boolean, auto_keywords: Array<string>, };

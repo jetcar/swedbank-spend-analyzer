@@ -80,6 +80,85 @@ pub fn remaining(
     }
     (amount.abs() - actual).max(Decimal::ZERO)
 }
+#[derive(Debug, Clone)]
+pub struct PreviousExpenseCandidate {
+    pub id: i32,
+    pub title: String,
+    pub match_key: String,
+    pub amount: Decimal,
+    pub currency: String,
+    pub date: Option<String>,
+}
+#[derive(Debug, Clone)]
+pub struct CurrentExpenseCandidate {
+    pub match_key: String,
+    pub amount: Decimal,
+}
+pub fn expense_match_key(counterparty: Option<&str>, description: Option<&str>) -> String {
+    static CARD_PREFIX: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(
+            r"(?i)^(?:intressivaba kuni \d{2}\.\d{2}\.\d{4};\s*)?(?:ost\s+|sularaha\s+)?[0-9]{6}\*{4,}[0-9]{4}\s+\d{2}\.\d{2}\.\d{2}\s+(?:\d{2}:\d{2}\s+(?:[0-9.]+\s+[A-Z]{3}\s+(?:\([^)]+\)\s+)?)?)?",
+        )
+        .expect("constant card prefix pattern")
+    });
+    let raw = counterparty
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| description.map(str::trim).filter(|s| !s.is_empty()))
+        .unwrap_or_default();
+    let stripped = CARD_PREFIX.replace(raw, "");
+    stripped
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
+}
+pub fn match_previous_month_items(
+    previous: Vec<PreviousExpenseCandidate>,
+    current: &[CurrentExpenseCandidate],
+) -> Vec<PreviousMonthItemDto> {
+    let mut used = vec![false; current.len()];
+    let mut matched = vec![false; previous.len()];
+    for (idx, prev) in previous.iter().enumerate() {
+        if prev.match_key.is_empty() {
+            continue;
+        }
+        if let Some((c_idx, _)) = current
+            .iter()
+            .enumerate()
+            .filter(|(c_idx, cur)| !used[*c_idx] && cur.match_key == prev.match_key)
+            .min_by_key(|(_, cur)| (cur.amount != prev.amount, (cur.amount - prev.amount).abs()))
+        {
+            used[c_idx] = true;
+            matched[idx] = true;
+        }
+    }
+    for (idx, prev) in previous.iter().enumerate() {
+        if matched[idx] {
+            continue;
+        }
+        if let Some((c_idx, _)) = current
+            .iter()
+            .enumerate()
+            .find(|(c_idx, cur)| !used[*c_idx] && cur.amount == prev.amount)
+        {
+            used[c_idx] = true;
+            matched[idx] = true;
+        }
+    }
+    previous
+        .into_iter()
+        .zip(matched)
+        .map(|(prev, is_matched)| PreviousMonthItemDto {
+            id: prev.id,
+            title: prev.title,
+            amount: prev.amount,
+            currency: prev.currency,
+            date: prev.date,
+            matched: is_matched,
+        })
+        .collect()
+}
 pub fn recurring_forecast_target(
     monthly: Decimal,
     available: Decimal,
@@ -699,5 +778,40 @@ mod tests {
         booked.remittance_information = Some(Remittance::Text("Settled transfer".into()));
         booked.booking_date = Some("2026-11-05".into()).into();
         assert!(can_merge_bank_transactions(&pending, &booked));
+    }
+    #[test]
+    fn previous_month_items_match_by_merchant_then_amount() {
+        assert_eq!(
+            expense_match_key(
+                None,
+                Some("Intressivaba kuni 10.12.2026; 547025******4492 28.11.26 Wolt Eesti Oue")
+            ),
+            "wolt eesti oue"
+        );
+        let prev = vec![
+            PreviousExpenseCandidate {
+                id: 1,
+                title: "Elisa".into(),
+                match_key: "elisa".into(),
+                amount: d("20.00"),
+                currency: "EUR".into(),
+                date: Some("2026-11-05".into()),
+            },
+            PreviousExpenseCandidate {
+                id: 2,
+                title: "Elekter".into(),
+                match_key: "elekter".into(),
+                amount: d("55.00"),
+                currency: "EUR".into(),
+                date: Some("2026-11-10".into()),
+            },
+        ];
+        let cur = vec![CurrentExpenseCandidate {
+            match_key: "elisa".into(),
+            amount: d("21.50"),
+        }];
+        let items = match_previous_month_items(prev, &cur);
+        assert!(items[0].matched);
+        assert!(!items[1].matched);
     }
 }

@@ -148,7 +148,7 @@ pub async fn begin_snapshot(
 const SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS bank_sessions (id SERIAL PRIMARY KEY, owner_id VARCHAR(320) NOT NULL, enable_session_id VARCHAR(100) UNIQUE NOT NULL, bank_name VARCHAR(100) NOT NULL, country VARCHAR(2) NOT NULL, valid_until TIMESTAMPTZ, raw_data JSON NOT NULL, created_at TIMESTAMPTZ DEFAULT now());
 CREATE TABLE IF NOT EXISTS accounts (id SERIAL PRIMARY KEY, session_id INTEGER NOT NULL REFERENCES bank_sessions(id) ON DELETE CASCADE, bank_account_id VARCHAR(200) NOT NULL, identification_hash VARCHAR(500), iban VARCHAR(50), name VARCHAR(300), custom_name VARCHAR(100), currency VARCHAR(3), monitored BOOLEAN NOT NULL DEFAULT true, balance_adjustment NUMERIC(24,2) NOT NULL DEFAULT 0, raw_data JSON NOT NULL);
-CREATE TABLE IF NOT EXISTS categories (id SERIAL PRIMARY KEY, owner_id VARCHAR(320) NOT NULL, name VARCHAR(100) NOT NULL, rule_group VARCHAR(36) NOT NULL, icon VARCHAR(20) NOT NULL DEFAULT '🏷️', month VARCHAR(7) NOT NULL, budget NUMERIC(18,2) NOT NULL DEFAULT 0, budget_period VARCHAR(10) NOT NULL DEFAULT 'month', currency VARCHAR(3) NOT NULL DEFAULT 'EUR', forecast_mode VARCHAR(10) NOT NULL DEFAULT 'budget', payment_status VARCHAR(10) NOT NULL DEFAULT 'auto', enabled BOOLEAN NOT NULL DEFAULT true, name_customized BOOLEAN NOT NULL DEFAULT false, created_at TIMESTAMPTZ DEFAULT now(), CONSTRAINT uq_category_owner_name_month UNIQUE(owner_id,name,month));
+CREATE TABLE IF NOT EXISTS categories (id SERIAL PRIMARY KEY, owner_id VARCHAR(320) NOT NULL, name VARCHAR(100) NOT NULL, rule_group VARCHAR(36) NOT NULL, icon VARCHAR(20) NOT NULL DEFAULT '🏷️', month VARCHAR(7) NOT NULL, budget NUMERIC(18,2) NOT NULL DEFAULT 0, budget_period VARCHAR(10) NOT NULL DEFAULT 'month', currency VARCHAR(3) NOT NULL DEFAULT 'EUR', forecast_mode VARCHAR(10) NOT NULL DEFAULT 'budget', payment_status VARCHAR(10) NOT NULL DEFAULT 'auto', enabled BOOLEAN NOT NULL DEFAULT true, name_customized BOOLEAN NOT NULL DEFAULT false, use_previous_month_items BOOLEAN NOT NULL DEFAULT false, created_at TIMESTAMPTZ DEFAULT now(), CONSTRAINT uq_category_owner_name_month UNIQUE(owner_id,name,month));
 CREATE TABLE IF NOT EXISTS category_rules (id SERIAL PRIMARY KEY, owner_id VARCHAR(320) NOT NULL, merchant_key VARCHAR(500) NOT NULL, category_name VARCHAR(100) NOT NULL, category_icon VARCHAR(20), category_group VARCHAR(36), created_at TIMESTAMPTZ DEFAULT now(), CONSTRAINT uq_category_rule_owner_merchant UNIQUE(owner_id,merchant_key));
 CREATE TABLE IF NOT EXISTS transactions (id SERIAL PRIMARY KEY, account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, external_id VARCHAR(500) NOT NULL, booking_date TIMESTAMPTZ, value_date TIMESTAMPTZ, amount NUMERIC(18,2), currency VARCHAR(3), direction VARCHAR(4), description TEXT, category VARCHAR(100), excluded_from_statistics BOOLEAN NOT NULL DEFAULT false, category_id INTEGER REFERENCES categories(id) ON DELETE SET NULL, raw_data JSON NOT NULL, CONSTRAINT uq_transaction_account_external UNIQUE(account_id,external_id));
 CREATE TABLE IF NOT EXISTS expense_splits (id SERIAL PRIMARY KEY, transaction_id INTEGER NOT NULL REFERENCES transactions(id) ON DELETE CASCADE, category_id INTEGER NOT NULL REFERENCES categories(id) ON DELETE CASCADE, amount NUMERIC(18,2) NOT NULL, CONSTRAINT uq_expense_split_category UNIQUE(transaction_id,category_id));
@@ -160,6 +160,7 @@ ALTER TABLE categories ADD COLUMN IF NOT EXISTS currency VARCHAR(3) NOT NULL DEF
 ALTER TABLE categories ADD COLUMN IF NOT EXISTS forecast_mode VARCHAR(10) NOT NULL DEFAULT 'budget';
 ALTER TABLE categories ADD COLUMN IF NOT EXISTS payment_status VARCHAR(10) NOT NULL DEFAULT 'auto';
 ALTER TABLE categories ADD COLUMN IF NOT EXISTS name_customized BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE categories ADD COLUMN IF NOT EXISTS use_previous_month_items BOOLEAN NOT NULL DEFAULT false;
 ALTER TABLE bank_sessions ALTER COLUMN created_at SET DEFAULT now();
 ALTER TABLE accounts ALTER COLUMN monitored SET DEFAULT true;
 ALTER TABLE accounts ALTER COLUMN balance_adjustment SET DEFAULT 0;
@@ -172,6 +173,7 @@ ALTER TABLE categories ALTER COLUMN forecast_mode SET DEFAULT 'budget';
 ALTER TABLE categories ALTER COLUMN payment_status SET DEFAULT 'auto';
 ALTER TABLE categories ALTER COLUMN enabled SET DEFAULT true;
 ALTER TABLE categories ALTER COLUMN name_customized SET DEFAULT false;
+ALTER TABLE categories ALTER COLUMN use_previous_month_items SET DEFAULT false;
 ALTER TABLE categories ALTER COLUMN created_at SET DEFAULT now();
 ALTER TABLE category_rules ALTER COLUMN created_at SET DEFAULT now();
 ALTER TABLE transactions ALTER COLUMN excluded_from_statistics SET DEFAULT false;

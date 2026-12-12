@@ -54,6 +54,8 @@ export function createPlanView({ state, fetchJson, reload }: ViewDependencies) {
       ${field('Валюта', `<input value="${esc(category.currency)}" maxlength="3" minlength="3" pattern="[A-Za-z]{3}" required data-plan-setting="currency" aria-label="${esc(tr('Валюта'))}: ${esc(category.name)}">`)}
       ${field('Тип расчёта', `<select data-plan-setting="forecast_mode" aria-label="${esc(tr('Тип расчёта'))}: ${esc(category.name)}">${options(modeOptions, category.forecast_mode)}</select>`)}
       ${field('Статус платежа', statusSelect(category.payment_status, `data-plan-setting="payment_status" ${category.forecast_mode === 'budget' ? 'disabled' : ''} aria-label="${esc(tr('Статус платежа'))}: ${esc(category.name)}"`))}</div>
+      <label class="switch plan-prev-toggle"><input type="checkbox" data-plan-setting="use_previous_month_items" ${category.use_previous_month_items ? 'checked' : ''}><span>${esc(tr('Список трат с прошлого месяца'))}</span></label>
+      ${category.use_previous_month_items ? `<div class="plan-prev-list">${category.previous_month_items.length ? category.previous_month_items.map(item => `<div class="plan-prev-item ${item.matched ? 'is-matched' : ''}"><span class="plan-prev-title">${esc(item.title)}${item.date ? ` <small class="muted">${esc(formatDate(item.date))}</small>` : ''}</span><span class="plan-prev-right"><b>${money(item.amount, item.currency)}</b><span class="badge">${esc(tr(item.matched ? 'Оплачено' : 'Ожидается'))}</span></span></div>`).join('') : `<p class="muted">${esc(tr('В прошлом месяце трат в этой категории не было'))}</p>`}</div>` : ''}
       <div class="plan-actuals"><span>${esc(tr('Факт'))}<b>${money(category.actual, category.currency)}</b></span><span>${esc(tr('Ещё ожидается'))}<b>${money(category.remaining, category.currency)}</b></span></div>
     </article>`;
   }
@@ -76,8 +78,11 @@ export function createPlanView({ state, fetchJson, reload }: ViewDependencies) {
         if (input.dataset.planSetting === 'currency') input.value = input.value.trim().toUpperCase();
         if (!input.reportValidity()) return;
         const id = input.closest<HTMLElement>('[data-plan-category]')!.dataset.planCategory;
+        const setting = input.dataset.planSetting === 'use_previous_month_items'
+          ? { use_previous_month_items: (input as HTMLInputElement).checked }
+          : parseCategorySetting(input.dataset.planSetting, input.value);
         return runAction(input, async () => {
-          try { await write(`/api/categories/${id}`, 'PATCH', parseCategorySetting(input.dataset.planSetting, input.value)); }
+          try { await write(`/api/categories/${id}`, 'PATCH', setting); }
           catch (error) { render(); throw error; }
         });
       };
