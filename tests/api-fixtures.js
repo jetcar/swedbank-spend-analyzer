@@ -7,7 +7,7 @@ export function categoryDto(row = {}) {
   const result = { id: 1, name: 'Food', icon: '🍽️', month: '2026-11', budget: '0.00',
     budget_period: 'month', monthly_budget: '0.00', available_budget: row.monthly_budget ?? '0.00',
     enabled: true, spent: '0.00', earned: '0.00', currency: 'EUR', forecast_mode: 'budget',
-    payment_status: 'auto', auto_keywords: [], ...row };
+    payment_status: 'auto', use_previous_month_items: false, auto_keywords: [], ...row };
   for (const key of ['budget','monthly_budget','available_budget','spent','earned']) result[key] = String(result[key]);
   return result;
 }

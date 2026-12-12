@@ -176,6 +176,7 @@ impl Tenant {
                         currency: "EUR".into(),
                         forecast_mode: ForecastMode::Budget,
                         payment_status: PaymentStatus::Auto,
+                        use_previous_month_items: false,
                         auto_keywords: Vec::new(),
                     },
                     group: format!("default:{icon}"),
@@ -452,10 +453,132 @@ impl Tenant {
                 actual,
                 c.budget_period,
             );
-            let remaining = if c.enabled {
-                domain::remaining(forecast, actual, c.payment_status, c.forecast_mode)
+            let previous_month_items = if c.use_previous_month_items {
+                let prev_month = {
+                    let parts: Vec<&str> = month.split('-').collect();
+                    if parts.len() == 2
+                        && let (Ok(y), Ok(m)) = (parts[0].parse::<i32>(), parts[1].parse::<u32>())
+                    {
+                        if m == 1 {
+                            format!("{:04}-12", y - 1)
+                        } else {
+                            format!("{:04}-{:02}", y, m - 1)
+                        }
+                    } else {
+                        String::new()
+                    }
+                };
+                let prev_group = self
+                    .categories
+                    .iter()
+                    .find(|row| row.dto.id == c.id)
+                    .map(|row| row.group.clone());
+                let prev_cat_id = prev_group.and_then(|group| {
+                    self.categories
+                        .iter()
+                        .find(|row| row.dto.month == prev_month && row.group == group)
+                        .map(|row| row.dto.id)
+                });
+                let prev = if let Some(prev_cid) = prev_cat_id {
+                    self.transactions
+                        .iter()
+                        .filter(|t| {
+                            self.tracked(t.dto.account_id)
+                                && !t.dto.excluded_from_statistics
+                                && t.dto.planning_month.as_deref() == Some(prev_month.as_str())
+                                && t.dto.direction == Some(direction)
+                                && t.dto.currency.as_ref().or_else(|| {
+                                    self.accounts
+                                        .iter()
+                                        .find(|a| a.dto.id == t.dto.account_id)
+                                        .and_then(|a| a.dto.currency.as_ref())
+                                }) == Some(&c.currency)
+                        })
+                        .flat_map(|t| {
+                            let match_key = domain::expense_match_key(
+                                t.dto.counterparty_name.as_deref(),
+                                t.dto.description.as_deref(),
+                            );
+                            let title = t
+                                .dto
+                                .counterparty_name
+                                .as_deref()
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                                .or_else(|| {
+                                    t.dto
+                                        .description
+                                        .as_deref()
+                                        .map(str::trim)
+                                        .filter(|s| !s.is_empty())
+                                })
+                                .unwrap_or("—")
+                                .to_owned();
+                            let currency = c.currency.clone();
+                            allocations(&t.dto)
+                                .into_iter()
+                                .filter(move |(id, _)| *id == Some(prev_cid))
+                                .map(move |(_, amount)| domain::PreviousExpenseCandidate {
+                                    id: t.dto.id,
+                                    title: title.clone(),
+                                    match_key: match_key.clone(),
+                                    amount,
+                                    currency: currency.clone(),
+                                    date: t.dto.date.map(|d| d.date_naive().to_string()),
+                                })
+                        })
+                        .collect()
+                } else {
+                    Vec::new()
+                };
+                let cur: Vec<domain::CurrentExpenseCandidate> = self
+                    .transactions
+                    .iter()
+                    .filter(|t| {
+                        !reserved.contains(&t.dto.id)
+                            && self.tracked(t.dto.account_id)
+                            && !t.dto.excluded_from_statistics
+                            && t.dto.planning_month.as_deref() == Some(month)
+                            && t.dto.direction == Some(direction)
+                            && t.dto.currency.as_ref().or_else(|| {
+                                self.accounts
+                                    .iter()
+                                    .find(|a| a.dto.id == t.dto.account_id)
+                                    .and_then(|a| a.dto.currency.as_ref())
+                            }) == Some(&c.currency)
+                    })
+                    .flat_map(|t| {
+                        let match_key = domain::expense_match_key(
+                            t.dto.counterparty_name.as_deref(),
+                            t.dto.description.as_deref(),
+                        );
+                        allocations(&t.dto)
+                            .into_iter()
+                            .filter(move |(id, _)| *id == Some(c.id))
+                            .map(move |(_, amount)| domain::CurrentExpenseCandidate {
+                                match_key: match_key.clone(),
+                                amount,
+                            })
+                    })
+                    .collect();
+                domain::match_previous_month_items(prev, &cur)
             } else {
+                Vec::new()
+            };
+            let remaining = if !c.enabled {
                 Decimal::ZERO
+            } else if c.use_previous_month_items {
+                if c.payment_status == PaymentStatus::Closed {
+                    Decimal::ZERO
+                } else {
+                    previous_month_items
+                        .iter()
+                        .filter(|item| !item.matched)
+                        .map(|item| item.amount)
+                        .sum()
+                }
+            } else {
+                domain::remaining(forecast, actual, c.payment_status, c.forecast_mode)
             };
             let t = total(&mut totals, Some(c.currency.clone()));
             if direction == Direction::Credit {
@@ -475,9 +598,11 @@ impl Tenant {
                 currency: c.currency,
                 forecast_mode: c.forecast_mode,
                 payment_status: c.payment_status,
+                use_previous_month_items: c.use_previous_month_items,
                 enabled: c.enabled,
                 actual,
                 remaining,
+                previous_month_items,
             });
         }
         for item in &items {
@@ -933,6 +1058,7 @@ fn dispatch(
                     currency: "EUR".into(),
                     forecast_mode: ForecastMode::Budget,
                     payment_status: PaymentStatus::Auto,
+                    use_previous_month_items: false,
                     auto_keywords: Vec::new(),
                 },
                 group: uuid::Uuid::new_v4().to_string(),
@@ -1090,6 +1216,9 @@ fn update_category(t: &mut Tenant, id: i32, input: CategorySettings) -> Result<R
     }
     if let Some(v) = input.payment_status {
         c.dto.payment_status = v;
+    }
+    if let Some(v) = input.use_previous_month_items {
+        c.dto.use_previous_month_items = v;
     }
     if let Some(keywords) = input.auto_keywords {
         let keywords = domain::normalize_keywords(&keywords)

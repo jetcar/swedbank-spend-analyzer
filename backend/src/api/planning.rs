@@ -168,6 +168,10 @@ pub(super) async fn list(
     let ids: Vec<i32> = eligible.keys().copied().collect();
     let splits = transactions::splits(&mut tx, &ids).await?;
     let mut actuals: BTreeMap<(Option<i32>, String, Option<String>), Decimal> = BTreeMap::new();
+    let mut current_candidates: BTreeMap<
+        (i32, String, Option<String>),
+        Vec<domain::CurrentExpenseCandidate>,
+    > = BTreeMap::new();
     for t in eligible.values().filter(|t| !reserved.contains(&t.id)) {
         let currency = t
             .currency
@@ -184,10 +188,115 @@ pub(super) async fn list(
         } else {
             allocations
         };
+        let counterparty = domain::bank_counterparty(&t.raw_data.0);
+        let match_key =
+            domain::expense_match_key(counterparty.as_deref(), t.description.as_deref());
         for (cid, amount) in allocations {
             *actuals
                 .entry((cid, direction.clone(), currency.clone()))
                 .or_default() += amount;
+            if let Some(cid) = cid {
+                current_candidates
+                    .entry((cid, direction.clone(), currency.clone()))
+                    .or_default()
+                    .push(domain::CurrentExpenseCandidate {
+                        match_key: match_key.clone(),
+                        amount,
+                    });
+            }
+        }
+    }
+    let mut prev_candidates: BTreeMap<
+        (String, String, Option<String>),
+        Vec<domain::PreviousExpenseCandidate>,
+    > = BTreeMap::new();
+    if categories.iter().any(|c| c.use_previous_month_items) {
+        let (year, m) = month.split_once('-').ok_or_else(|| bad("Invalid month"))?;
+        let (y, m): (i32, u32) = (
+            year.parse().map_err(|_| bad("Invalid month"))?,
+            m.parse().map_err(|_| bad("Invalid month"))?,
+        );
+        let prev_month = if m == 1 {
+            format!("{:04}-12", y - 1)
+        } else {
+            format!("{:04}-{:02}", y, m - 1)
+        };
+        let prev_categories = categories::rows(&mut tx, &owner, Some(&prev_month)).await?;
+        let prev_groups: BTreeMap<i32, String> = prev_categories
+            .into_iter()
+            .map(|c| (c.id, c.rule_group))
+            .collect();
+        let prev_txs = transactions::rows(
+            &mut tx,
+            &owner,
+            &transactions::TransactionQuery {
+                month: Some(prev_month),
+                ..Default::default()
+            },
+            false,
+            true,
+        )
+        .await?;
+        let prev_eligible: Vec<_> = prev_txs
+            .into_iter()
+            .filter(|t| {
+                !t.excluded_from_statistics
+                    && t.amount.unwrap_or_default() > Decimal::ZERO
+                    && matches!(t.direction.as_deref(), Some("DBIT" | "CRDT"))
+            })
+            .collect();
+        let prev_ids: Vec<i32> = prev_eligible.iter().map(|t| t.id).collect();
+        let prev_splits = transactions::splits(&mut tx, &prev_ids).await?;
+        for t in prev_eligible {
+            let currency = t
+                .currency
+                .clone()
+                .or_else(|| account_currency.get(&t.account_id).cloned().flatten());
+            let direction = t.direction.clone().unwrap_or_default();
+            let allocations: Vec<_> = prev_splits
+                .iter()
+                .filter(|s| s.transaction_id == t.id)
+                .map(|s| (Some(s.category_id), s.amount))
+                .collect();
+            let allocations = if allocations.is_empty() {
+                vec![(t.category_id, t.amount.unwrap_or_default())]
+            } else {
+                allocations
+            };
+            let counterparty = domain::bank_counterparty(&t.raw_data.0);
+            let title = counterparty
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .or_else(|| {
+                    t.description
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                })
+                .unwrap_or("—")
+                .to_owned();
+            let match_key =
+                domain::expense_match_key(counterparty.as_deref(), t.description.as_deref());
+            let date = t
+                .booking_date
+                .or(t.value_date)
+                .map(|d| d.date_naive().to_string());
+            for (cid, amount) in allocations {
+                if let Some(group) = cid.and_then(|id| prev_groups.get(&id)) {
+                    prev_candidates
+                        .entry((group.clone(), direction.clone(), currency.clone()))
+                        .or_default()
+                        .push(domain::PreviousExpenseCandidate {
+                            id: t.id,
+                            title: title.clone(),
+                            match_key: match_key.clone(),
+                            amount,
+                            currency: currency.clone().unwrap_or_default(),
+                            date: date.clone(),
+                        });
+                }
+            }
         }
     }
     let mut totals: BTreeMap<Option<String>, PlanTotalsDto> = BTreeMap::new();
@@ -225,10 +334,36 @@ pub(super) async fn list(
             .copied()
             .unwrap_or_default();
         let forecast = domain::recurring_forecast_target(monthly, available, actual, p);
-        let pending = if c.enabled {
-            domain::remaining(forecast, actual, status, mode)
+        let previous_month_items = if c.use_previous_month_items {
+            let prev = prev_candidates
+                .remove(&(
+                    c.rule_group.clone(),
+                    direction.into(),
+                    Some(c.currency.clone()),
+                ))
+                .unwrap_or_default();
+            let cur = current_candidates
+                .get(&(c.id, direction.into(), Some(c.currency.clone())))
+                .map(Vec::as_slice)
+                .unwrap_or(&[]);
+            domain::match_previous_month_items(prev, cur)
         } else {
+            Vec::new()
+        };
+        let pending = if !c.enabled {
             Decimal::ZERO
+        } else if c.use_previous_month_items {
+            if status == PaymentStatus::Closed {
+                Decimal::ZERO
+            } else {
+                previous_month_items
+                    .iter()
+                    .filter(|item| !item.matched)
+                    .map(|item| item.amount)
+                    .sum()
+            }
+        } else {
+            domain::remaining(forecast, actual, status, mode)
         };
         let t = total(&mut totals, Some(c.currency.clone()));
         if direction == "CRDT" {
@@ -248,9 +383,11 @@ pub(super) async fn list(
             currency: c.currency,
             forecast_mode: mode,
             payment_status: status,
+            use_previous_month_items: c.use_previous_month_items,
             enabled: c.enabled,
             actual,
             remaining: pending,
+            previous_month_items,
         });
     }
     let mut item_rows = Vec::new();
