@@ -71,6 +71,9 @@ input[type="number"] { font-variant-numeric: tabular-nums; }
 @media (max-width: 760px) { .section-heading { gap: 10px; } .section-heading h2 { font-size: 18px; } .modal { padding: 12px; } .modal-card { padding: 20px; } .split-row { grid-template-columns: minmax(0, 1fr) 90px auto; } }
 .plan-prev-toggle { margin-top: 8px; font-size: 13px; }
 .plan-prev-list { margin-top: 8px; padding: 8px 10px; border-radius: 10px; background: var(--surface-subtle, rgba(128,128,128,0.08)); display: grid; gap: 6px; }
-.plan-prev-item { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 13px; }
+.plan-prev-item { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 13px; cursor: pointer; }
 .plan-prev-item.is-matched { opacity: 0.65; }
+.plan-prev-item.is-excluded { opacity: 0.45; }
+.plan-prev-item.is-excluded .plan-prev-title { text-decoration: line-through; }
+.plan-prev-left { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
 .plan-prev-right { display: inline-flex; align-items: center; gap: 8px; flex-shrink: 0; }

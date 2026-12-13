@@ -101,13 +101,18 @@ pub fn expense_match_key(counterparty: Option<&str>, description: Option<&str>) 
         )
         .expect("constant card prefix pattern")
     });
+    static INVOICE_NUM: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"(?i)\b(arve|invoice)(?:\s+(?:nr\.?|number))?\s*#?\s*\d+\b")
+            .expect("constant invoice number pattern")
+    });
     let raw = counterparty
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .or_else(|| description.map(str::trim).filter(|s| !s.is_empty()))
         .unwrap_or_default();
     let stripped = CARD_PREFIX.replace(raw, "");
-    stripped
+    let normalized = INVOICE_NUM.replace_all(&stripped, "$1");
+    normalized
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")
@@ -116,11 +121,13 @@ pub fn expense_match_key(counterparty: Option<&str>, description: Option<&str>) 
 pub fn match_previous_month_items(
     previous: Vec<PreviousExpenseCandidate>,
     current: &[CurrentExpenseCandidate],
+    excluded_ids: &[i32],
 ) -> Vec<PreviousMonthItemDto> {
+    let excluded: BTreeSet<i32> = excluded_ids.iter().copied().collect();
     let mut used = vec![false; current.len()];
     let mut matched = vec![false; previous.len()];
     for (idx, prev) in previous.iter().enumerate() {
-        if prev.match_key.is_empty() {
+        if excluded.contains(&prev.id) || prev.match_key.is_empty() {
             continue;
         }
         if let Some((c_idx, _)) = current
@@ -134,7 +141,7 @@ pub fn match_previous_month_items(
         }
     }
     for (idx, prev) in previous.iter().enumerate() {
-        if matched[idx] {
+        if excluded.contains(&prev.id) || matched[idx] {
             continue;
         }
         if let Some((c_idx, _)) = current
@@ -149,13 +156,17 @@ pub fn match_previous_month_items(
     previous
         .into_iter()
         .zip(matched)
-        .map(|(prev, is_matched)| PreviousMonthItemDto {
-            id: prev.id,
-            title: prev.title,
-            amount: prev.amount,
-            currency: prev.currency,
-            date: prev.date,
-            matched: is_matched,
+        .map(|(prev, is_matched)| {
+            let included = !excluded.contains(&prev.id);
+            PreviousMonthItemDto {
+                id: prev.id,
+                title: prev.title,
+                amount: prev.amount,
+                currency: prev.currency,
+                date: prev.date,
+                matched: is_matched,
+                included,
+            }
         })
         .collect()
 }
@@ -810,8 +821,10 @@ mod tests {
             match_key: "elisa".into(),
             amount: d("21.50"),
         }];
-        let items = match_previous_month_items(prev, &cur);
+        let items = match_previous_month_items(prev, &cur, &[2]);
         assert!(items[0].matched);
+        assert!(items[0].included);
         assert!(!items[1].matched);
+        assert!(!items[1].included);
     }
 }

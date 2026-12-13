@@ -16,6 +16,7 @@ pub(crate) struct CategoryRow {
     pub enabled: bool,
     pub name_customized: bool,
     pub use_previous_month_items: bool,
+    pub excluded_previous_item_ids: Vec<i32>,
 }
 pub(crate) fn period(value: &str) -> Result<BudgetPeriod> {
     match value {
@@ -65,10 +66,10 @@ pub(crate) async fn rows(
     owner: &str,
     month: Option<&str>,
 ) -> Result<Vec<CategoryRow>> {
-    Ok(sqlx::query_as("SELECT id,name,icon,month,rule_group,budget,budget_period,currency,forecast_mode,payment_status,enabled,name_customized,use_previous_month_items FROM categories WHERE owner_id=$1 AND ($2::text IS NULL OR month=$2) ORDER BY name").bind(owner).bind(month).fetch_all(&mut **tx).await?)
+    Ok(sqlx::query_as("SELECT id,name,icon,month,rule_group,budget,budget_period,currency,forecast_mode,payment_status,enabled,name_customized,use_previous_month_items,excluded_previous_item_ids FROM categories WHERE owner_id=$1 AND ($2::text IS NULL OR month=$2) ORDER BY name").bind(owner).bind(month).fetch_all(&mut **tx).await?)
 }
 pub(crate) async fn get(tx: &mut Db, owner: &str, id: i32) -> Result<CategoryRow> {
-    sqlx::query_as("SELECT id,name,icon,month,rule_group,budget,budget_period,currency,forecast_mode,payment_status,enabled,name_customized,use_previous_month_items FROM categories WHERE owner_id=$1 AND id=$2 FOR UPDATE").bind(owner).bind(id).fetch_optional(&mut **tx).await?.ok_or_else(missing)
+    sqlx::query_as("SELECT id,name,icon,month,rule_group,budget,budget_period,currency,forecast_mode,payment_status,enabled,name_customized,use_previous_month_items,excluded_previous_item_ids FROM categories WHERE owner_id=$1 AND id=$2 FOR UPDATE").bind(owner).bind(id).fetch_optional(&mut **tx).await?.ok_or_else(missing)
 }
 pub(crate) async fn ensure_month(
     tx: &mut Db,
@@ -416,7 +417,11 @@ pub(super) async fn update(
     if let Some(u) = input.use_previous_month_items {
         c.use_previous_month_items = u;
     }
-    sqlx::query("UPDATE categories SET name=$1,icon=$2,budget=$3,budget_period=$4,currency=$5,forecast_mode=$6,payment_status=$7,enabled=$8,name_customized=$9,use_previous_month_items=$10 WHERE id=$11 AND owner_id=$12").bind(&c.name).bind(&c.icon).bind(c.budget).bind(&c.budget_period).bind(&c.currency).bind(&c.forecast_mode).bind(&c.payment_status).bind(c.enabled).bind(c.name_customized).bind(c.use_previous_month_items).bind(id).bind(&owner).execute(&mut *tx).await?;
+    if let Some(excluded) = input.excluded_previous_item_ids {
+        domain::validate_transaction_ids(&excluded).map_err(|e| bad(&e))?;
+        c.excluded_previous_item_ids = excluded;
+    }
+    sqlx::query("UPDATE categories SET name=$1,icon=$2,budget=$3,budget_period=$4,currency=$5,forecast_mode=$6,payment_status=$7,enabled=$8,name_customized=$9,use_previous_month_items=$10,excluded_previous_item_ids=$11 WHERE id=$12 AND owner_id=$13").bind(&c.name).bind(&c.icon).bind(c.budget).bind(&c.budget_period).bind(&c.currency).bind(&c.forecast_mode).bind(&c.payment_status).bind(c.enabled).bind(c.name_customized).bind(c.use_previous_month_items).bind(&c.excluded_previous_item_ids).bind(id).bind(&owner).execute(&mut *tx).await?;
     sqlx::query(
         "UPDATE category_rules SET category_name=$1 WHERE owner_id=$2 AND category_group=$3",
     )
