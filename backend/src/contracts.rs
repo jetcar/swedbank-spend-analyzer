@@ -161,6 +161,7 @@ pub struct PreviousMonthItemDto {
     pub currency: String,
     pub date: Option<String>,
     pub matched: bool,
+    pub included: bool,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 pub struct PlanCategoryDto {
@@ -184,6 +185,7 @@ pub struct PlanCategoryDto {
     pub forecast_mode: ForecastMode,
     pub payment_status: PaymentStatus,
     pub use_previous_month_items: bool,
+    pub excluded_previous_item_ids: Vec<i32>,
     pub enabled: bool,
     #[ts(type = "string")]
     #[serde(serialize_with = "serialize_money")]
@@ -276,6 +278,8 @@ pub struct CategorySettings {
     pub payment_status: Option<PaymentStatus>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub use_previous_month_items: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub excluded_previous_item_ids: Option<Vec<i32>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub auto_keywords: Option<Vec<String>>,
 }

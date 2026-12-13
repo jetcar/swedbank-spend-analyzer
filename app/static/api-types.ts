@@ -42,6 +42,7 @@ export const categorySchema = categoryDetailsSchema.extend({
 export const previousMonthItemSchema = z.object({
   id: z.number().int(), title: z.string(), amount: moneySchema,
   currency: z.string(), date: z.string().nullable(), matched: z.boolean(),
+  included: z.boolean().default(true),
 });
 export const splitSchema = z.object({ category_id: z.number().int(), amount: moneySchema, category: categoryDetailsSchema.nullable() });
 export const transactionSchema = z.object({
@@ -66,6 +67,7 @@ export const planCategorySchema = categoryDetailsSchema.extend({
   available_budget: moneySchema, forecast_budget: moneySchema, currency: z.string(),
   forecast_mode: forecastModeSchema, payment_status: paymentStatusSchema,
   use_previous_month_items: z.boolean().default(false),
+  excluded_previous_item_ids: z.array(z.number().int()).default([]),
   enabled: z.boolean(), actual: moneySchema, remaining: moneySchema,
   previous_month_items: z.array(previousMonthItemSchema).default([]),
 });

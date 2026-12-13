@@ -25,6 +25,7 @@ struct Category {
     dto: CategoryDto,
     group: String,
     customized: bool,
+    excluded_previous_item_ids: Vec<i32>,
 }
 #[derive(Clone)]
 struct Account {
@@ -181,6 +182,7 @@ impl Tenant {
                     },
                     group: format!("default:{icon}"),
                     customized: false,
+                    excluded_previous_item_ids: Vec::new(),
                 });
             }
         } else {
@@ -188,6 +190,7 @@ impl Tenant {
                 c.dto.id = self.id();
                 c.dto.month = month.into();
                 c.dto.payment_status = PaymentStatus::Auto;
+                c.excluded_previous_item_ids.clear();
                 self.categories.push(c);
             }
         }
@@ -421,6 +424,7 @@ impl Tenant {
             .collect();
         let mut categories = Vec::new();
         for c in self.categories.iter().filter(|c| c.dto.month == month) {
+            let excluded_ids = c.excluded_previous_item_ids.clone();
             let c = self.category_dto(c)?;
             let direction = if c.monthly_budget < Decimal::ZERO {
                 Direction::Credit
@@ -561,7 +565,7 @@ impl Tenant {
                             })
                     })
                     .collect();
-                domain::match_previous_month_items(prev, &cur)
+                domain::match_previous_month_items(prev, &cur, &excluded_ids)
             } else {
                 Vec::new()
             };
@@ -573,7 +577,7 @@ impl Tenant {
                 } else {
                     previous_month_items
                         .iter()
-                        .filter(|item| !item.matched)
+                        .filter(|item| item.included && !item.matched)
                         .map(|item| item.amount)
                         .sum()
                 }
@@ -599,6 +603,7 @@ impl Tenant {
                 forecast_mode: c.forecast_mode,
                 payment_status: c.payment_status,
                 use_previous_month_items: c.use_previous_month_items,
+                excluded_previous_item_ids: excluded_ids,
                 enabled: c.enabled,
                 actual,
                 remaining,
@@ -1063,6 +1068,7 @@ fn dispatch(
                 },
                 group: uuid::Uuid::new_v4().to_string(),
                 customized: true,
+                excluded_previous_item_ids: Vec::new(),
             };
             let dto = t.category_dto(&c)?;
             t.categories.push(c);
@@ -1219,6 +1225,10 @@ fn update_category(t: &mut Tenant, id: i32, input: CategorySettings) -> Result<R
     }
     if let Some(v) = input.use_previous_month_items {
         c.dto.use_previous_month_items = v;
+    }
+    if let Some(v) = input.excluded_previous_item_ids {
+        domain::validate_transaction_ids(&v).map_err(|e| bad(&e))?;
+        c.excluded_previous_item_ids = v;
     }
     if let Some(keywords) = input.auto_keywords {
         let keywords = domain::normalize_keywords(&keywords)

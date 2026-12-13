@@ -55,7 +55,7 @@ export function createPlanView({ state, fetchJson, reload }: ViewDependencies) {
       ${field('Тип расчёта', `<select data-plan-setting="forecast_mode" aria-label="${esc(tr('Тип расчёта'))}: ${esc(category.name)}">${options(modeOptions, category.forecast_mode)}</select>`)}
       ${field('Статус платежа', statusSelect(category.payment_status, `data-plan-setting="payment_status" ${category.forecast_mode === 'budget' ? 'disabled' : ''} aria-label="${esc(tr('Статус платежа'))}: ${esc(category.name)}"`))}</div>
       <label class="switch plan-prev-toggle"><input type="checkbox" data-plan-setting="use_previous_month_items" ${category.use_previous_month_items ? 'checked' : ''}><span>${esc(tr('Список трат с прошлого месяца'))}</span></label>
-      ${category.use_previous_month_items ? `<div class="plan-prev-list">${category.previous_month_items.length ? category.previous_month_items.map(item => `<div class="plan-prev-item ${item.matched ? 'is-matched' : ''}"><span class="plan-prev-title">${esc(item.title)}${item.date ? ` <small class="muted">${esc(formatDate(item.date))}</small>` : ''}</span><span class="plan-prev-right"><b>${money(item.amount, item.currency)}</b><span class="badge">${esc(tr(item.matched ? 'Оплачено' : 'Ожидается'))}</span></span></div>`).join('') : `<p class="muted">${esc(tr('В прошлом месяце трат в этой категории не было'))}</p>`}</div>` : ''}
+      ${category.use_previous_month_items ? `<div class="plan-prev-list">${category.previous_month_items.length ? category.previous_month_items.map(item => `<label class="plan-prev-item ${!item.included ? 'is-excluded' : item.matched ? 'is-matched' : ''}"><span class="plan-prev-left"><input type="checkbox" data-prev-item-id="${esc(item.id)}" ${item.included ? 'checked' : ''}><span class="plan-prev-title">${esc(item.title)}${item.date ? ` <small class="muted">${esc(formatDate(item.date))}</small>` : ''}</span></span><span class="plan-prev-right"><b>${money(item.amount, item.currency)}</b><span class="badge">${esc(tr(!item.included ? 'Не учитывается' : item.matched ? 'Оплачено' : 'Ожидается'))}</span></span></label>`).join('') : `<p class="muted">${esc(tr('В прошлом месяце трат в этой категории не было'))}</p>`}</div>` : ''}
       <div class="plan-actuals"><span>${esc(tr('Факт'))}<b>${money(category.actual, category.currency)}</b></span><span>${esc(tr('Ещё ожидается'))}<b>${money(category.remaining, category.currency)}</b></span></div>
     </article>`;
   }
@@ -83,6 +83,21 @@ export function createPlanView({ state, fetchJson, reload }: ViewDependencies) {
           : parseCategorySetting(input.dataset.planSetting, input.value);
         return runAction(input, async () => {
           try { await write(`/api/categories/${id}`, 'PATCH', setting); }
+          catch (error) { render(); throw error; }
+        });
+      };
+    });
+    $('#plan-categories').querySelectorAll<HTMLInputElement>('[data-prev-item-id]').forEach(input => {
+      input.onchange = () => {
+        const categoryId = Number(input.closest<HTMLElement>('[data-plan-category]')!.dataset.planCategory);
+        const category = state.plan?.categories.find(c => c.id === categoryId);
+        if (!category) return;
+        const itemId = Number(input.dataset.prevItemId);
+        const excluded = new Set(category.excluded_previous_item_ids);
+        if (input.checked) excluded.delete(itemId);
+        else excluded.add(itemId);
+        return runAction(input, async () => {
+          try { await write(`/api/categories/${categoryId}`, 'PATCH', { excluded_previous_item_ids: [...excluded] }); }
           catch (error) { render(); throw error; }
         });
       };

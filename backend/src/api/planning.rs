@@ -346,7 +346,7 @@ pub(super) async fn list(
                 .get(&(c.id, direction.into(), Some(c.currency.clone())))
                 .map(Vec::as_slice)
                 .unwrap_or(&[]);
-            domain::match_previous_month_items(prev, cur)
+            domain::match_previous_month_items(prev, cur, &c.excluded_previous_item_ids)
         } else {
             Vec::new()
         };
@@ -358,7 +358,7 @@ pub(super) async fn list(
             } else {
                 previous_month_items
                     .iter()
-                    .filter(|item| !item.matched)
+                    .filter(|item| item.included && !item.matched)
                     .map(|item| item.amount)
                     .sum()
             }
@@ -384,6 +384,7 @@ pub(super) async fn list(
             forecast_mode: mode,
             payment_status: status,
             use_previous_month_items: c.use_previous_month_items,
+            excluded_previous_item_ids: c.excluded_previous_item_ids,
             enabled: c.enabled,
             actual,
             remaining: pending,

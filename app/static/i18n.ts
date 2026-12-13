@@ -100,6 +100,7 @@ export const messages: Record<string, [string, string]> = {
   'В прошлом месяце трат в этой категории не было': ['No expenses in this category last month', 'Eelmisel kuul selles kategoorias kulusid polnud'],
   'Оплачено': ['Paid', 'Makstud'],
   'Ожидается': ['Expected', 'Ootel'],
+  'Не учитывается': ['Excluded', 'Välja jäetud'],
   'На личном устройстве вход сохранится после закрытия браузера. Кнопка «Выйти» завершит сессию.': ['On your personal device, you will stay signed in after closing the browser. Signing out ends the session.', 'Isiklikus seadmes jääd sisselogituks ka pärast brauseri sulgemist. Väljalogimine lõpetab seansi.'],
   'Войти через Passi': ['Sign in with Passi', 'Logi sisse Passi kaudu'],
   'Конфиденциальность': ['Privacy', 'Privaatsus'],
