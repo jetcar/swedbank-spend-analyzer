@@ -24,6 +24,9 @@ jobs:
     services:
       postgres:
         image: postgres:15.20-trixie
+        credentials:
+          username: ${{ vars.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
         env:
           POSTGRES_DB: finance_test
           POSTGRES_USER: finance
@@ -85,6 +88,9 @@ jobs:
     services:
       postgres:
         image: postgres:15.20-trixie
+        credentials:
+          username: ${{ vars.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
         env:
           POSTGRES_DB: postgres
           POSTGRES_USER: finance
@@ -102,6 +108,25 @@ jobs:
           node-version: '24'
           cache: npm
       - run: npm ci && npm run build
+      - name: Check Docker Hub configuration
+        id: dockerhub
+        env:
+          DOCKERHUB_USERNAME: ${{ vars.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          if [[ -n "$DOCKERHUB_USERNAME" && -n "$DOCKERHUB_TOKEN" ]]; then
+            echo "login=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "login=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Log in to Docker Hub
+        if: steps.dockerhub.outputs.login == 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
+        with:
+          username: ${{ vars.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
       - name: Install real-browser and gateway fixtures
         run: |
           npx playwright install --with-deps chromium
