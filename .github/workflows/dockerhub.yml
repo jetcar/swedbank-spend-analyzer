@@ -24,6 +24,9 @@ jobs:
     services:
       postgres:
         image: postgres:15.20-trixie
+        credentials:
+          username: ${{ vars.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
         env:
           POSTGRES_DB: finance_test
           POSTGRES_USER: finance
@@ -85,6 +88,9 @@ jobs:
     services:
       postgres:
         image: postgres:15.20-trixie
+        credentials:
+          username: ${{ vars.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
         env:
           POSTGRES_DB: postgres
           POSTGRES_USER: finance
@@ -102,6 +108,25 @@ jobs:
           node-version: '24'
           cache: npm
       - run: npm ci && npm run build
+      - name: Check Docker Hub configuration
+        id: dockerhub
+        env:
+          DOCKERHUB_USERNAME: ${{ vars.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          if [[ -n "$DOCKERHUB_USERNAME" && -n "$DOCKERHUB_TOKEN" ]]; then
+            echo "login=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "login=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Log in to Docker Hub
+        if: steps.dockerhub.outputs.login == 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
+        with:
+          username: ${{ vars.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
       - name: Install real-browser and gateway fixtures
         run: |
           npx playwright install --with-deps chromium
@@ -169,15 +194,26 @@ jobs:
           persist-credentials: false
 
       - name: Check Docker Hub configuration
-        if: env.PUBLISH == 'true'
+        id: dockerhub
         env:
           DOCKERHUB_USERNAME: ${{ vars.DOCKERHUB_USERNAME }}
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
         run: |
-          if [[ -z "$DOCKERHUB_USERNAME" || -z "$DOCKERHUB_TOKEN" ]]; then
+          if [[ -n "$DOCKERHUB_USERNAME" && -n "$DOCKERHUB_TOKEN" ]]; then
+            echo "login=true" >> "$GITHUB_OUTPUT"
+          elif [[ "$PUBLISH" == "true" ]]; then
             echo '::error::Set repository variable DOCKERHUB_USERNAME and secret DOCKERHUB_TOKEN (Read & Write).'
             exit 1
+          else
+            echo "login=false" >> "$GITHUB_OUTPUT"
           fi
+
+      - name: Log in to Docker Hub
+        if: steps.dockerhub.outputs.login == 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
+        with:
+          username: ${{ vars.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
 
@@ -254,13 +290,6 @@ jobs:
           docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
             aquasec/trivy:0.74.0 image --scanners vuln --exit-code 1 \
             --severity HIGH,CRITICAL "$IMAGE"
-
-      - name: Log in to Docker Hub
-        if: env.PUBLISH == 'true'
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
-        with:
-          username: ${{ vars.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       - name: Publish the scanned image
         if: env.PUBLISH == 'true'

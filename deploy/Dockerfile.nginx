@@ -1,4 +1,18 @@
-FROM nginx:stable-alpine@sha256:8eb04fe3b385090e9aa02961f77398ad09b6bf33ab07f6669a5bb7acce22c0d3
+FROM alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
 
-# Apply Alpine security fixes published after the upstream image was built.
-RUN apk upgrade --no-cache
+# Install nginx + CA bundle on Alpine 3.25 (upstream nginx:*alpine* lags on 3.24)
+# and map default temp/PID/log paths to the read-only tmpfs mounts (/var/cache/nginx, /var/run).
+RUN apk upgrade --no-cache \
+    && apk add --no-cache ca-certificates nginx \
+    && mkdir -p /var/cache/nginx /usr/local/sbin \
+    && chown -R nginx:nginx /var/cache/nginx \
+    && rm -rf /var/lib/nginx/tmp \
+    && ln -s /var/cache/nginx /var/lib/nginx/tmp \
+    && ln -sf /dev/stdout /var/log/nginx/access.log \
+    && ln -sf /dev/stderr /var/log/nginx/error.log \
+    && printf '#!/bin/sh\nmkdir -p /run/nginx 2>/dev/null || true\nexec /usr/sbin/nginx "$@"\n' > /usr/local/sbin/nginx \
+    && chmod 0755 /usr/local/sbin/nginx
+
+EXPOSE 80
+STOPSIGNAL SIGQUIT
+CMD ["nginx", "-g", "daemon off;"]
