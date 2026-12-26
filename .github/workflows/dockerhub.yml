@@ -23,7 +23,7 @@ jobs:
     timeout-minutes: 30
     services:
       postgres:
-        image: public.ecr.aws/docker/library/postgres:15.20-trixie
+        image: mirror.gcr.io/library/postgres:15.20-trixie
         env:
           POSTGRES_DB: finance_test
           POSTGRES_USER: finance
@@ -66,7 +66,7 @@ jobs:
         # are preinstalled so runner apt-mirror outages cannot block this test.
         run: |
           docker run --rm -v "$PWD:/source:ro" -w /tmp/bank \
-            mcr.microsoft.com/playwright:v1.66.0-noble@sha256:34fd38488e4367bb217f88795119f8f07eb2822ee8684d7f24d3430945319bbe \
+            mcr.microsoft.com/playwright:v1.66.1-noble@sha256:6e51ecafc37cbc4a35e851b5610767561f89e7f0de7d2e91032b74a24f854199 \
             sh -c 'cp -r /source/app /source/tests /source/scripts /source/package.json /source/package-lock.json /source/tsconfig.json . && mkdir backend && cp -r /source/backend/bindings backend/ && npm ci && npm run test:browser'
       - name: Check deployment scripts
         run: |
@@ -84,7 +84,7 @@ jobs:
         backend: [python, rust]
     services:
       postgres:
-        image: public.ecr.aws/docker/library/postgres:15.20-trixie
+        image: mirror.gcr.io/library/postgres:15.20-trixie
         env:
           POSTGRES_DB: postgres
           POSTGRES_USER: finance
@@ -258,7 +258,7 @@ jobs:
           docker network create "$network"
           docker run -d --name "$database" --network "$network" \
             -e POSTGRES_DB=finance -e POSTGRES_USER=finance -e POSTGRES_PASSWORD=test-only-password \
-            public.ecr.aws/docker/library/postgres:15.20-trixie
+            mirror.gcr.io/library/postgres:15.20-trixie
           for attempt in {1..30}; do
             docker exec "$database" pg_isready -U finance -d finance && break
             [[ $attempt == 30 ]] && exit 1
