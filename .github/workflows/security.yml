@@ -67,7 +67,7 @@ jobs:
       - name: Scan dependencies
         run: >-
           docker run --rm -v "$PWD:/repo:ro" -w /repo
-          aquasec/trivy@sha256:62b1e65e8869bc4b4c6aa4fa2b21595256c7c2f6018a9d9ad61caf87187c1969
+          ghcr.io/aquasecurity/trivy@sha256:62b1e65e8869bc4b4c6aa4fa2b21595256c7c2f6018a9d9ad61caf87187c1969
           fs --scanners vuln --include-dev-deps --severity HIGH,CRITICAL
           --exit-code 1 --no-progress --skip-version-check .
 
