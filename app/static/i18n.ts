@@ -94,6 +94,7 @@ export const messages: Record<string, [string, string]> = {
   "Ваши финансы — в одном месте": ["Your finances, all in one place", "Sinu rahaasjad ühes kohas"],
 
   'Выйти': ['Sign out', 'Logi välja'],
+  'Войти': ['Sign in', 'Logi sisse'],
   'Войдите через Passi, чтобы открыть свои финансы.': ['Sign in with Passi to access your finances.', 'Oma rahaasjade vaatamiseks logi sisse Passi kaudu.'],
   'Запомнить это устройство на 30 дней': ['Remember this device for 30 days', 'Jäta see seade 30 päevaks meelde'],
   'Список трат с прошлого месяца': ['Use previous month expenses', 'Kasuta eelmise kuu kulusid'],

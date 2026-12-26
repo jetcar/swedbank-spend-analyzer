@@ -77,3 +77,16 @@ input[type="number"] { font-variant-numeric: tabular-nums; }
 .plan-prev-item.is-excluded .plan-prev-title { text-decoration: line-through; }
 .plan-prev-left { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
 .plan-prev-right { display: inline-flex; align-items: center; gap: 8px; flex-shrink: 0; }
+.passi-eco-bar { position: sticky; top: 0; z-index: 45; width: 100%; min-height: 44px; padding: 6px 20px; display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; background: #181c22; color: #f8f9fa; border-bottom: 1px solid rgba(255,255,255,.08); }
+.passi-eco-left { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.passi-eco-brand { display: inline-flex; align-items: center; gap: 7px; color: #fff; text-decoration: none; font-weight: 700; font-size: 16px; letter-spacing: -.2px; }
+.passi-eco-nav { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.passi-eco-link { display: inline-flex; align-items: center; padding: 5px 10px; border-radius: 6px; color: rgba(255,255,255,.74); text-decoration: none; font-size: 13px; font-weight: 500; transition: background .15s, color .15s; }
+.passi-eco-link:hover { color: #fff; background: rgba(255,255,255,.1); }
+.passi-eco-link.active { color: #fff; background: rgba(255,255,255,.17); font-weight: 600; }
+.passi-eco-right { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+.passi-eco-select { min-height: 30px; padding: 4px 8px; border-radius: 6px; border: 1px solid rgba(255,255,255,.2); background: rgba(255,255,255,.09); color: #fff; font-size: 12px; }
+.passi-eco-select option { color: #162335; background: #fff; }
+.passi-eco-auth { display: inline-flex; align-items: center; min-height: 30px; padding: 4px 10px; border-radius: 6px; border: 1px solid rgba(255,255,255,.28); background: transparent; color: #fff; text-decoration: none; font-size: 12px; font-weight: 500; }
+.passi-eco-auth:hover { background: rgba(255,255,255,.12); color: #fff; }
+@media (max-width: 520px) { .passi-eco-bar { padding: 6px 12px; gap: 8px; } .passi-eco-link { padding: 4px 7px; font-size: 12px; } }
