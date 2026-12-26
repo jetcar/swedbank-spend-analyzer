@@ -13,7 +13,7 @@ Runtime: Rust backend (Axum/SQLx), strict TypeScript frontend. API DTOs live in
 them. Monetary JSON fields are decimal strings, never floating-point amounts.
 
 Requirements: Docker Compose and Node.js 24 or newer. Native backend development
-also needs Rust 1.98.1 and PostgreSQL.
+also needs Rust 1.100.1 and PostgreSQL.
 
 ```bash
 cp .env.example .env
