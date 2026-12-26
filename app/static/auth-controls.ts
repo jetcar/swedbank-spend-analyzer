@@ -1,10 +1,32 @@
 import { authStatusSchema } from './api-types.js';
+import { getLanguage, translatePage } from './i18n.js';
+import './demo-controls.js';
+
 const signOut = document.getElementById('sign-out')!;
+const passiSignOut = document.querySelector<HTMLAnchorElement>('#passi-sign-out');
+const passiSignIn = document.querySelector<HTMLAnchorElement>('#passi-sign-in');
+const sidebarLanguage = document.querySelector<HTMLSelectElement>('#language');
+const passiLanguage = document.querySelector<HTMLSelectElement>('#passi-language');
+
+if (sidebarLanguage && passiLanguage) {
+  passiLanguage.value = getLanguage();
+  passiLanguage.addEventListener('change', () => {
+    sidebarLanguage.value = passiLanguage.value;
+    sidebarLanguage.dispatchEvent(new Event('change'));
+  });
+  sidebarLanguage.addEventListener('change', () => {
+    passiLanguage.value = sidebarLanguage.value;
+  });
+}
+
 signOut.addEventListener('click', () => { location.assign('/auth/logout'); });
 fetch('/auth/status', { cache: 'no-store' })
   .then(async response => response.ok ? authStatusSchema.parse(await response.json()) : null)
   .then(status => {
-    signOut.hidden = !(status?.enabled && status.authenticated);
+    const canSignOut = Boolean(status?.enabled && status.authenticated);
+    signOut.hidden = !canSignOut;
+    if (passiSignOut) passiSignOut.hidden = !canSignOut;
+    if (passiSignIn) passiSignIn.hidden = !status?.enabled || Boolean(status.authenticated);
     const demo = status?.demo === true;
     document.getElementById('demo-entry')!.hidden = demo;
     document.getElementById('demo-notice')!.hidden = !demo;
@@ -15,5 +37,3 @@ fetch('/auth/status', { cache: 'no-store' })
     }
   })
   .catch(() => { /* Keep the financial dashboard usable if the status request fails. */ });
-import { translatePage } from './i18n.js';
-import './demo-controls.js';
