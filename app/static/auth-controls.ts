@@ -6,8 +6,18 @@ const signOut = document.getElementById('sign-out')!;
 const passiSignOut = document.querySelector<HTMLAnchorElement>('#passi-sign-out');
 const passiSignIn = document.querySelector<HTMLAnchorElement>('#passi-sign-in');
 const passiAnalyticsLink = document.querySelector<HTMLAnchorElement>('#passi-analytics-link');
+const passiUserEmail = document.querySelector<HTMLElement>('#passi-user-email');
+const passiEcoToggle = document.querySelector<HTMLButtonElement>('#passi-eco-toggle');
+const passiEcoNav = document.querySelector<HTMLElement>('#passi-eco-nav');
 const sidebarLanguage = document.querySelector<HTMLSelectElement>('#language');
 const passiLanguage = document.querySelector<HTMLSelectElement>('#passi-language');
+
+if (passiEcoToggle && passiEcoNav) {
+  passiEcoToggle.addEventListener('click', () => {
+    const open = passiEcoNav.classList.toggle('open');
+    passiEcoToggle.setAttribute('aria-expanded', String(open));
+  });
+}
 
 if (sidebarLanguage && passiLanguage) {
   passiLanguage.value = getLanguage();
@@ -29,7 +39,12 @@ fetch('/auth/status', { cache: 'no-store' })
     if (passiSignOut) passiSignOut.hidden = !canSignOut;
     if (passiSignIn) passiSignIn.hidden = !status?.enabled || Boolean(status.authenticated);
     const demo = status?.demo === true;
-    if (passiAnalyticsLink) passiAnalyticsLink.hidden = !(canSignOut && !demo);
+    if (passiAnalyticsLink) passiAnalyticsLink.hidden = !(canSignOut && !demo && status?.is_admin === true);
+    if (passiUserEmail) {
+      const email = canSignOut && !demo ? (status?.email ?? '') : '';
+      passiUserEmail.textContent = email;
+      passiUserEmail.hidden = !email;
+    }
     document.getElementById('demo-entry')!.hidden = demo;
     document.getElementById('demo-notice')!.hidden = !demo;
     document.body.dataset.demo = String(demo);

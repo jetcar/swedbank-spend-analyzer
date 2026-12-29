@@ -67,6 +67,11 @@ class FakeIdentity(LocalServer):
                     if target.scheme != 'https' or target.hostname != '127.0.0.1':
                         self.reply(400, {'error': 'Only synthetic loopback callbacks allowed'})
                         return
+                    if query.get('prompt', [''])[0] == 'none':
+                        self.send_response(302)
+                        self.send_header('Location', redirect + '?' + urlencode({'error': 'login_required', 'state': query['state'][0]}))
+                        self.end_headers()
+                        return
                     code = uuid4().hex
                     fixture.codes[code] = {'nonce': query['nonce'][0]}
                     self.send_response(302)

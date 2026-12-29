@@ -29,6 +29,10 @@ async fn index(State(state): State<AppState>, headers: HeaderMap) -> Response {
         if auth::cookie(&headers, "bank_demo").is_some() {
             return Redirect::to("/auth/demo").into_response();
         }
+        if state.config.auth_enabled && auth::cookie(&headers, "finance_sso_skip").is_none() {
+            return Redirect::to("/auth/start?return_url=/&prompt=none&remember_device=true")
+                .into_response();
+        }
         return Redirect::to("/auth/login?return_url=/").into_response();
     }
     match tokio::fs::read(state.config.frontend.join("index.html")).await {

@@ -17,6 +17,7 @@ pub struct Config {
     pub redirect_uri: String,
     pub public_url: String,
     pub allowed_emails: BTreeSet<String>,
+    pub admin_emails: BTreeSet<String>,
     pub session_seconds: i64,
     pub session_secret: String,
 }
@@ -52,6 +53,11 @@ impl Config {
             .map(|s| s.trim().to_lowercase())
             .filter(|s| !s.is_empty())
             .collect::<BTreeSet<_>>();
+        let admin_emails = setting("PASSI_ADMIN_EMAILS", "admin@passi.cloud")
+            .split(',')
+            .map(|s| s.trim().to_lowercase())
+            .filter(|s| !s.is_empty())
+            .collect::<BTreeSet<_>>();
         let config = Self {
             database_url: setting(
                 "DATABASE_URL",
@@ -82,6 +88,7 @@ impl Config {
                 .trim_end_matches('/')
                 .to_owned(),
             allowed_emails,
+            admin_emails,
             session_secret: setting("PASSI_SESSION_SECRET", ""),
             session_seconds: setting("PASSI_SESSION_MAX_AGE_SECONDS", "1209600")
                 .parse()

@@ -9,7 +9,7 @@ assert.equal((await health.json()).database, 'ok');
 
 const status = await request('/auth/status');
 assert.equal(status.status, 200);
-assert.deepEqual(await status.json(), { enabled: true, authenticated: false, demo: false });
+assert.deepEqual(await status.json(), { enabled: true, authenticated: false, demo: false, email: null, is_admin: false });
 assert.equal(status.headers.get('cache-control'), 'no-store');
 
 for (const path of ['/api/accounts', '/api/transactions', '/api/categories', '/api/plan', '/api/sync', '/api/events']) {
@@ -39,7 +39,10 @@ assert.deepEqual(metadata.authorization_servers, ['https://passi.cloud/openidc']
 
 const root = await request('/');
 assert.equal(root.status, 303);
-assert.match(root.headers.get('location') || '', /^\/auth\/login/);
+assert.match(root.headers.get('location') || '', /^\/auth\/start\?.*prompt=none/);
+const rootAfterSkip = await request('/', { headers: { cookie: 'finance_sso_skip=1' } });
+assert.equal(rootAfterSkip.status, 303);
+assert.match(rootAfterSkip.headers.get('location') || '', /^\/auth\/login/);
 const login = await request('/auth/login', { headers: { 'if-modified-since': 'Fri, 01 Jan 2100 00:00:00 GMT' } });
 assert.equal(login.status, 200);
 assert.equal(login.headers.get('cache-control'), 'no-store');

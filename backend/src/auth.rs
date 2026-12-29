@@ -31,6 +31,7 @@ pub struct PendingLogin {
     nonce: String,
     return_url: String,
     remember: bool,
+    silent: bool,
     expires: Instant,
 }
 
@@ -340,6 +341,13 @@ pub struct LoginQuery {
     return_url: String,
     #[serde(default)]
     remember_device: bool,
+    #[serde(default)]
+    prompt: Option<String>,
+}
+#[derive(Default, Deserialize)]
+pub struct SloQuery {
+    #[serde(default)]
+    return_url: String,
 }
 #[derive(Deserialize)]
 pub struct CallbackQuery {
@@ -357,6 +365,8 @@ struct AuthorizationQuery<'a> {
     nonce: &'a str,
     code_challenge: String,
     code_challenge_method: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    prompt: Option<&'a str>,
 }
 #[derive(Serialize)]
 struct TokenRequest<'a> {
@@ -377,6 +387,8 @@ struct AuthStatus {
     enabled: bool,
     authenticated: bool,
     demo: bool,
+    email: Option<String>,
+    is_admin: bool,
 }
 
 async fn start(
@@ -389,6 +401,11 @@ async fn start(
     let id = random_token();
     let verifier = random_token();
     let nonce = random_token();
+    let prompt = match query.prompt.as_deref().map(str::trim) {
+        Some("none") => Some("none"),
+        Some("login") => Some("login"),
+        _ => None,
+    };
     let request = state
         .http
         .get(&state.config.authorization_endpoint)
@@ -401,6 +418,7 @@ async fn start(
             nonce: &nonce,
             code_challenge: URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes())),
             code_challenge_method: "S256",
+            prompt,
         })
         .build()?;
     let mut pending = state.auth.pending.lock().await;
@@ -420,19 +438,89 @@ async fn start(
             nonce,
             return_url: safe_return(&query.return_url).to_owned(),
             remember: query.remember_device,
+            silent: prompt == Some("none"),
             expires: Instant::now() + Duration::from_secs(600),
         },
     );
     Ok(Redirect::to(request.url().as_str()).into_response())
 }
 
+fn sso_skip_cookie(state: &AppState, max_age: u32) -> HeaderValue {
+    let secure = if state.config.public_url.starts_with("https://") {
+        "; Secure"
+    } else {
+        ""
+    };
+    let val = if max_age == 0 {
+        format!("finance_sso_skip=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0{secure}")
+    } else {
+        format!("finance_sso_skip=1; HttpOnly; SameSite=Lax; Path=/; Max-Age={max_age}{secure}")
+    };
+    HeaderValue::from_str(&val).unwrap_or_else(|_| {
+        HeaderValue::from_static("finance_sso_skip=1; HttpOnly; SameSite=Lax; Path=/; Max-Age=15")
+    })
+}
+
+fn url_encode(value: &str) -> String {
+    value
+        .bytes()
+        .map(|b| {
+            if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+                (b as char).to_string()
+            } else {
+                format!("%{b:02X}")
+            }
+        })
+        .collect()
+}
+
+pub fn safe_slo_return(state: &AppState, raw: &str) -> String {
+    let raw = raw.trim();
+    if raw.is_empty() || raw.chars().any(char::is_control) {
+        return "/auth/login".into();
+    }
+    if raw.starts_with('/') && !raw.starts_with("//") && !raw.contains(['\\', '\r', '\n']) {
+        return raw.to_owned();
+    }
+    if let Ok(parsed) = reqwest::Url::parse(raw)
+        && parsed.scheme() == "https"
+        && parsed.username().is_empty()
+        && parsed.password().is_none()
+    {
+        let origin = parsed.origin();
+        let allowed_public = reqwest::Url::parse(&state.config.public_url)
+            .ok()
+            .is_some_and(|u| u.origin() == origin);
+        let allowed_issuer = reqwest::Url::parse(&state.config.issuer)
+            .ok()
+            .is_some_and(|u| u.origin() == origin);
+        if allowed_public || allowed_issuer {
+            return parsed.into();
+        }
+    }
+    "/auth/login".into()
+}
+
 async fn callback(
     State(state): State<AppState>,
     Query(query): Query<CallbackQuery>,
+    headers: HeaderMap,
 ) -> Result<Response, AppError> {
     if let Some(error) = query.error.filter(|error| !error.is_empty()) {
-        if let Some(id) = query.state {
-            state.auth.pending.lock().await.remove(&id);
+        let removed = match query.state {
+            Some(id) => state.auth.pending.lock().await.remove(&id),
+            None => None,
+        };
+        if let Some(pending) = removed.filter(|p| p.silent) {
+            let target = format!(
+                "/auth/login?return_url={}&sso=none",
+                url_encode(&pending.return_url)
+            );
+            let mut response = Redirect::to(&target).into_response();
+            response
+                .headers_mut()
+                .append(header::SET_COOKIE, sso_skip_cookie(&state, 15));
+            return Ok(response);
         }
         return Err(AppError(
             StatusCode::UNAUTHORIZED,
@@ -512,31 +600,98 @@ async fn callback(
         ))
         .map_err(|_| unauthorized())?,
     );
+    if cookie(&headers, "finance_sso_skip").is_some() {
+        response
+            .headers_mut()
+            .append(header::SET_COOKIE, sso_skip_cookie(&state, 0));
+    }
     Ok(response)
 }
-async fn logout(State(state): State<AppState>, headers: HeaderMap) -> Result<Response, AppError> {
-    if let Some(sid) = cookie(&headers, "finance_session") {
-        sqlx::query("UPDATE control.auth_sessions SET revoked=true WHERE sid=$1")
-            .bind(session_id(&state, &sid)?)
+async fn revoke_local_sessions(state: &AppState, headers: &HeaderMap) -> Result<(), AppError> {
+    if let Some(sid) = cookie(headers, "finance_session") {
+        let _ = sqlx::query("UPDATE control.auth_sessions SET revoked=true WHERE sid=$1")
+            .bind(session_id(state, &sid)?)
             .execute(&state.pool)
-            .await?;
+            .await;
     }
-    let mut response = Redirect::to("/").into_response();
-    response.headers_mut().insert(
-        header::SET_COOKIE,
-        HeaderValue::from_static(
-            "finance_session=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0",
-        ),
-    );
+    if let Some(token) = cookie(headers, "bank_demo") {
+        crate::demo::remove(&format!("demo:{token}")).await;
+    }
+    Ok(())
+}
+fn append_logout_cookies(state: &AppState, response: &mut Response) {
+    let secure = if state.config.public_url.starts_with("https://") {
+        "; Secure"
+    } else {
+        ""
+    };
+    if let Ok(v) = HeaderValue::from_str(&format!(
+        "finance_session=; HttpOnly{secure}; SameSite=Lax; Path=/; Max-Age=0"
+    )) {
+        response.headers_mut().append(header::SET_COOKIE, v);
+    }
+    if let Ok(v) = HeaderValue::from_str(&format!(
+        "bank_demo=; HttpOnly{secure}; SameSite=Lax; Path=/; Max-Age=0"
+    )) {
+        response.headers_mut().append(header::SET_COOKIE, v);
+    }
+    response
+        .headers_mut()
+        .append(header::SET_COOKIE, sso_skip_cookie(state, 15));
+}
+async fn logout(State(state): State<AppState>, headers: HeaderMap) -> Result<Response, AppError> {
+    revoke_local_sessions(&state, &headers).await?;
+    let target = if state.config.auth_enabled && state.config.issuer.starts_with("https://") {
+        let return_to = format!("{}/auth/login", state.config.public_url);
+        format!(
+            "{}/slo?from=finance&return_url={}",
+            state.config.issuer.trim_end_matches('/'),
+            url_encode(&return_to)
+        )
+    } else {
+        "/".to_owned()
+    };
+    let mut response = Redirect::to(&target).into_response();
+    append_logout_cookies(&state, &mut response);
+    Ok(response)
+}
+async fn slo(
+    State(state): State<AppState>,
+    Query(query): Query<SloQuery>,
+    headers: HeaderMap,
+) -> Result<Response, AppError> {
+    if headers
+        .get("sec-fetch-site")
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.trim().eq_ignore_ascii_case("cross-site"))
+    {
+        return Err(AppError(
+            StatusCode::FORBIDDEN,
+            "Cross-site logout not allowed".into(),
+        ));
+    }
+    revoke_local_sessions(&state, &headers).await?;
+    let target = safe_slo_return(&state, &query.return_url);
+    let mut response = Redirect::to(&target).into_response();
+    append_logout_cookies(&state, &mut response);
     Ok(response)
 }
 async fn status(State(state): State<AppState>, headers: HeaderMap) -> Json<AuthStatus> {
     let owner = identity(&state, &headers).await.ok();
     let demo = owner.as_ref().is_some_and(|o| o.0.starts_with("demo:"));
+    let authenticated = state.config.auth_enabled && owner.is_some() && !demo;
+    let email = authenticated
+        .then(|| owner.as_ref().map(|o| o.0.clone()))
+        .flatten();
+    let is_admin = email
+        .as_deref()
+        .is_some_and(|e| state.config.admin_emails.contains(&e.to_ascii_lowercase()));
     Json(AuthStatus {
         enabled: state.config.auth_enabled,
-        authenticated: state.config.auth_enabled && owner.is_some() && !demo,
+        authenticated,
         demo,
+        email,
+        is_admin,
     })
 }
 async fn demo_start(
@@ -598,6 +753,7 @@ pub fn router() -> Router<AppState> {
         .route("/auth/start", get(start))
         .route("/auth/callback", get(callback))
         .route("/auth/logout", get(logout))
+        .route("/auth/slo", get(slo))
         .route("/auth/status", get(status))
 }
 

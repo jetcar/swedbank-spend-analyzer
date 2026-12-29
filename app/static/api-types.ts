@@ -77,7 +77,13 @@ export const planSchema = z.object({
     expected_expense: moneySchema, closing_balance: moneySchema.nullable() })),
 });
 export const syncStatusSchema = z.object({ last_success_at: z.string().nullable() });
-export const authStatusSchema = z.object({ enabled: z.boolean(), authenticated: z.boolean(), demo: z.boolean() });
+export const authStatusSchema = z.object({
+  enabled: z.boolean(),
+  authenticated: z.boolean(),
+  demo: z.boolean(),
+  email: z.string().nullable().optional(),
+  is_admin: z.boolean().optional(),
+});
 export const demoConnectSchema = z.object({ url: z.string() });
 export const accountNameSchema = z.object({ id: z.number().int(), name: z.string() });
 export const accountBalanceSchema = z.object({ id: z.number().int(), balance: moneySchema });
