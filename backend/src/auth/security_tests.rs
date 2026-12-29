@@ -82,6 +82,7 @@ async fn state() -> AppState {
         redirect_uri: "https://finance.example/auth/callback".into(),
         public_url: "https://finance.example".into(),
         allowed_emails: BTreeSet::from(["owner@example.test".into()]),
+        admin_emails: BTreeSet::from(["owner@example.test".into()]),
         session_seconds: 3600,
         session_secret: "test-session-secret-not-for-production-123".into(),
     };
@@ -176,6 +177,7 @@ async fn callback_rejects_missing_expired_and_consumed_state_without_exchange() 
                 nonce: random_token(),
                 return_url: "/".into(),
                 remember: false,
+                silent: false,
                 expires,
             },
         );
@@ -187,6 +189,7 @@ async fn callback_rejects_missing_expired_and_consumed_state_without_exchange() 
             state: Some("cancelled".into()),
             error: Some("access_denied".into()),
         }),
+        HeaderMap::new(),
     )
     .await
     .unwrap_err();
@@ -207,6 +210,7 @@ async fn callback_rejects_missing_expired_and_consumed_state_without_exchange() 
                 state: id.map(str::to_owned),
                 error: None,
             }),
+            HeaderMap::new(),
         )
         .await
         .unwrap_err();
@@ -307,6 +311,7 @@ async fn pending_login_capacity_evicts_oldest_instead_of_locking_out_new_logins(
                 nonce: random_token(),
                 return_url: "/".into(),
                 remember: false,
+                silent: false,
                 expires: Instant::now() + Duration::from_secs(60 + i),
             },
         );
@@ -316,6 +321,7 @@ async fn pending_login_capacity_evicts_oldest_instead_of_locking_out_new_logins(
         Query(LoginQuery {
             return_url: "/".into(),
             remember_device: false,
+            prompt: None,
         }),
     )
     .await
@@ -366,6 +372,7 @@ async fn oidc_callback_session_remember_logout_and_replay() {
             nonce,
             return_url: "/#accounts".into(),
             remember: true,
+            silent: false,
             expires: Instant::now() + Duration::from_secs(600),
         },
     );
@@ -376,6 +383,7 @@ async fn oidc_callback_session_remember_logout_and_replay() {
             state: Some(flow.clone()),
             error: None,
         }),
+        HeaderMap::new(),
     )
     .await
     .unwrap();
@@ -406,8 +414,9 @@ async fn oidc_callback_session_remember_logout_and_replay() {
             Query(CallbackQuery {
                 code: Some("one-use-code".into()),
                 state: Some(flow),
-                error: None
-            })
+                error: None,
+            }),
+            HeaderMap::new(),
         )
         .await
         .is_err()
@@ -545,4 +554,103 @@ async fn mcp_requires_passi_and_exposes_concrete_tools() {
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn slo_rejects_cross_site_and_validates_return_url() {
+    let st = state().await;
+    let app = router().with_state(st.clone());
+
+    let cross = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/auth/slo?return_url=https://passi.example/")
+                .header("sec-fetch-site", "cross-site")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(cross.status(), StatusCode::FORBIDDEN);
+
+    let ok = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/auth/slo?return_url=https://passi.example/mailler/")
+                .header("sec-fetch-site", "same-site")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(ok.status(), StatusCode::SEE_OTHER);
+    assert_eq!(
+        ok.headers().get(header::LOCATION).unwrap(),
+        "https://passi.example/mailler/"
+    );
+
+    let evil = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/auth/slo?return_url=https://evil.test/phish")
+                .header("sec-fetch-site", "same-site")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(evil.status(), StatusCode::SEE_OTHER);
+    assert_eq!(evil.headers().get(header::LOCATION).unwrap(), "/auth/login");
+
+    let silent_start = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/auth/start?return_url=/&prompt=none")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(silent_start.status(), StatusCode::SEE_OTHER);
+    let loc = silent_start
+        .headers()
+        .get(header::LOCATION)
+        .unwrap()
+        .to_str()
+        .unwrap();
+    assert!(loc.contains("prompt=none"), "{loc}");
+    let parsed = reqwest::Url::parse(loc).unwrap();
+    let state_param = parsed
+        .query_pairs()
+        .find(|(k, _)| k == "state")
+        .unwrap()
+        .1
+        .into_owned();
+    let silent_cb = app
+        .oneshot(
+            Request::builder()
+                .uri(format!(
+                    "/auth/callback?error=login_required&state={state_param}"
+                ))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(silent_cb.status(), StatusCode::SEE_OTHER);
+    assert_eq!(
+        silent_cb.headers().get(header::LOCATION).unwrap(),
+        "/auth/login?return_url=%2F&sso=none"
+    );
+    let cookies: Vec<&str> = silent_cb
+        .headers()
+        .get_all(header::SET_COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .collect();
+    assert!(cookies.iter().any(|c| c.starts_with("finance_sso_skip=1;")));
 }

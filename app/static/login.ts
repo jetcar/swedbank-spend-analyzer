@@ -3,6 +3,14 @@ import './demo-controls.js';
 
 const language = document.querySelector<HTMLSelectElement>('#language')!;
 const passiLanguage = document.querySelector<HTMLSelectElement>('#passi-language');
+const passiEcoToggle = document.querySelector<HTMLButtonElement>('#passi-eco-toggle');
+const passiEcoNav = document.querySelector<HTMLElement>('#passi-eco-nav');
+if (passiEcoToggle && passiEcoNav) {
+  passiEcoToggle.addEventListener('click', () => {
+    const open = passiEcoNav.classList.toggle('open');
+    passiEcoToggle.setAttribute('aria-expanded', String(open));
+  });
+}
 const applyLanguage = (next: string) => {
   setLanguage(next);
   language.value = getLanguage();
