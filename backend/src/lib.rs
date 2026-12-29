@@ -9,6 +9,7 @@ pub mod domain;
 pub mod error;
 pub mod events;
 pub mod mcp;
+pub mod telemetry_shipper;
 pub use error::AppError;
 
 #[derive(Clone)]

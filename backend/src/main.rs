@@ -175,6 +175,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let app = app
         .layer(middleware::from_fn(cache_policy))
         .with_state(state.clone());
+    let app = passi_finance::telemetry_shipper::with_telemetry_layer(
+        app,
+        if mcp_only { "finance-mcp" } else { "finance" },
+        config.auth_enabled,
+    );
     if !mcp_only {
         tokio::spawn(banking::auto_sync_loop(state));
     }
