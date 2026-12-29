@@ -18,3 +18,15 @@ if (passiLanguage) {
 language.addEventListener('change', () => applyLanguage(language.value));
 document.querySelector<HTMLInputElement>('#return-url')!.value = new URLSearchParams(location.search).get('return_url') || '/';
 translatePage();
+try {
+  if (typeof navigator !== 'undefined' && navigator.sendBeacon) {
+    const body = JSON.stringify({
+      app: 'finance',
+      path: location.pathname || '/auth/login',
+      referrer: document.referrer || null,
+    });
+    navigator.sendBeacon('/api/analytics/collect', new Blob([body], { type: 'application/json' }));
+  }
+} catch {
+  /* Ignore telemetry transport errors on login screen. */
+}
