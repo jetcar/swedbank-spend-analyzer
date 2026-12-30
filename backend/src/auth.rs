@@ -519,7 +519,7 @@ async fn callback(
             let mut response = Redirect::to(&target).into_response();
             response
                 .headers_mut()
-                .append(header::SET_COOKIE, sso_skip_cookie(&state, 15));
+                .append(header::SET_COOKIE, sso_skip_cookie(&state, 5));
             return Ok(response);
         }
         return Err(AppError(
@@ -637,7 +637,7 @@ fn append_logout_cookies(state: &AppState, response: &mut Response) {
     }
     response
         .headers_mut()
-        .append(header::SET_COOKIE, sso_skip_cookie(state, 15));
+        .append(header::SET_COOKIE, sso_skip_cookie(state, 5));
 }
 async fn logout(State(state): State<AppState>, headers: HeaderMap) -> Result<Response, AppError> {
     revoke_local_sessions(&state, &headers).await?;
