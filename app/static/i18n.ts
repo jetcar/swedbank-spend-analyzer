@@ -223,16 +223,99 @@ export const messages: Record<string, [string, string]> = {
 };
 
 export const locales = { ru: 'ru-RU', en: 'en-GB', et: 'et-EE' };
+export const HEADER_LOCALES = ['en', 'et', 'ru', 'de', 'fr', 'es'] as const;
+export type HeaderLocale = (typeof HEADER_LOCALES)[number];
+const LOCALE_COOKIE = 'passi_locale';
+const PASSI_LOCALE_KEY = 'passi.locale';
+
+export function normalizeHeaderLocale(value: string | null | undefined): HeaderLocale | null {
+  if (typeof value !== 'string') return null;
+  const code = value.trim().toLowerCase().split(/[-_]/)[0];
+  return (HEADER_LOCALES as readonly string[]).includes(code) ? (code as HeaderLocale) : null;
+}
+
+function readLocaleCookie(): HeaderLocale | null {
+  if (typeof document === 'undefined' || typeof document.cookie !== 'string') return null;
+  for (const part of document.cookie.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx <= 0) continue;
+    if (part.slice(0, idx).trim() === LOCALE_COOKIE) {
+      return normalizeHeaderLocale(decodeURIComponent(part.slice(idx + 1).trim()));
+    }
+  }
+  return null;
+}
+
+function writeLocaleCookie(code: HeaderLocale) {
+  if (typeof document === 'undefined') return;
+  try {
+    const host = typeof location !== 'undefined' ? location.hostname.toLowerCase() : '';
+    const isPassi = host === 'passi.cloud' || host.endsWith('.passi.cloud');
+    const domain = isPassi ? '; Domain=.passi.cloud; Secure' : '';
+    document.cookie = `${LOCALE_COOKIE}=${encodeURIComponent(code)}; Path=/; Max-Age=31536000; SameSite=Lax${domain}`;
+  } catch {
+    /* Ignore cookie errors in restricted contexts. */
+  }
+}
+
 export function normalizeLanguage(value: string | null | undefined): keyof typeof locales {
   return value === 'en' || value === 'et' ? value : 'ru';
 }
+
+function headerToAppLanguage(loc: HeaderLocale): keyof typeof locales {
+  if (loc === 'ru' || loc === 'et') return loc;
+  return 'en';
+}
+
+let headerLocale: HeaderLocale = 'ru';
 let language: keyof typeof locales = 'ru';
-try { language = normalizeLanguage(globalThis.localStorage?.getItem('spend-analyzer-language')); } catch { /* Storage may be blocked. */ }
+try {
+  const fromCookie = readLocaleCookie();
+  const fromPassiStorage = normalizeHeaderLocale(globalThis.localStorage?.getItem(PASSI_LOCALE_KEY));
+  const fromLegacy = normalizeHeaderLocale(globalThis.localStorage?.getItem('spend-analyzer-language'));
+  const detected = fromCookie ?? fromPassiStorage ?? fromLegacy;
+  if (detected) {
+    headerLocale = detected;
+    language = headerToAppLanguage(detected);
+  }
+} catch { /* Storage may be blocked. */ }
+
 export const getLanguage = () => language;
+export const getHeaderLocale = (): HeaderLocale => headerLocale;
 export const getLocale = () => locales[language];
+
+const HEADER_AUTH_LABELS: Record<HeaderLocale, { login: string; logout: string }> = {
+  en: { login: 'Sign in', logout: 'Sign out' },
+  et: { login: 'Logi sisse', logout: 'Logi välja' },
+  ru: { login: 'Войти', logout: 'Выйти' },
+  de: { login: 'Anmelden', logout: 'Abmelden' },
+  fr: { login: 'Connexion', logout: 'Déconnexion' },
+  es: { login: 'Iniciar sesión', logout: 'Cerrar sesión' },
+};
+
+export function headerAuthLabel(kind: 'login' | 'logout', loc: HeaderLocale = headerLocale): string {
+  return HEADER_AUTH_LABELS[loc][kind];
+}
+
+export function setHeaderLocale(value: string) {
+  const normalized = normalizeHeaderLocale(value) ?? 'en';
+  headerLocale = normalized;
+  language = headerToAppLanguage(normalized);
+  writeLocaleCookie(normalized);
+  try {
+    globalThis.localStorage?.setItem(PASSI_LOCALE_KEY, normalized);
+    globalThis.localStorage?.setItem('spend-analyzer-language', language);
+  } catch { /* Selection still works in memory. */ }
+}
+
 export function setLanguage(value: string) {
   language = normalizeLanguage(value);
-  try { globalThis.localStorage?.setItem('spend-analyzer-language', language); } catch { /* Selection still works in memory. */ }
+  headerLocale = language;
+  writeLocaleCookie(headerLocale);
+  try {
+    globalThis.localStorage?.setItem(PASSI_LOCALE_KEY, headerLocale);
+    globalThis.localStorage?.setItem('spend-analyzer-language', language);
+  } catch { /* Selection still works in memory. */ }
 }
 export function t(key: string, params: Record<string, string | number> = {}): string {
   const text = language === 'ru' ? key : messages[key]?.[language === 'en' ? 0 : 1] ?? key;

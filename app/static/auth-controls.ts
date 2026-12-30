@@ -1,5 +1,5 @@
 import { authStatusSchema } from './api-types.js';
-import { getLanguage, translatePage } from './i18n.js';
+import { getHeaderLocale, getLanguage, headerAuthLabel, setHeaderLocale, translatePage } from './i18n.js';
 import './demo-controls.js';
 
 const signOut = document.getElementById('sign-out')!;
@@ -12,6 +12,13 @@ const passiEcoNav = document.querySelector<HTMLElement>('#passi-eco-nav');
 const sidebarLanguage = document.querySelector<HTMLSelectElement>('#language');
 const passiLanguage = document.querySelector<HTMLSelectElement>('#passi-language');
 
+const syncHeaderAuthLabels = () => {
+  const signInLabel = passiSignIn?.querySelector('span');
+  if (signInLabel) signInLabel.textContent = headerAuthLabel('login');
+  const signOutLabel = passiSignOut?.querySelector('span');
+  if (signOutLabel) signOutLabel.textContent = headerAuthLabel('logout');
+};
+
 if (passiEcoToggle && passiEcoNav) {
   passiEcoToggle.addEventListener('click', () => {
     const open = passiEcoNav.classList.toggle('open');
@@ -20,13 +27,17 @@ if (passiEcoToggle && passiEcoNav) {
 }
 
 if (sidebarLanguage && passiLanguage) {
-  passiLanguage.value = getLanguage();
+  passiLanguage.value = getHeaderLocale();
+  syncHeaderAuthLabels();
   passiLanguage.addEventListener('change', () => {
-    sidebarLanguage.value = passiLanguage.value;
+    setHeaderLocale(passiLanguage.value);
+    sidebarLanguage.value = getLanguage();
     sidebarLanguage.dispatchEvent(new Event('change'));
+    syncHeaderAuthLabels();
   });
   sidebarLanguage.addEventListener('change', () => {
-    passiLanguage.value = sidebarLanguage.value;
+    passiLanguage.value = getHeaderLocale();
+    syncHeaderAuthLabels();
   });
 }
 
